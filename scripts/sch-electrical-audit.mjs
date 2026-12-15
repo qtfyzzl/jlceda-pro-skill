@@ -6,6 +6,7 @@
  * - Offline mode (`calc`): deterministic calculations for LDO, Buck, Divider, I2C, LC damping, Crystal.
  */
 
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -441,13 +442,84 @@ class UnionFind {
 }
 
 // ============================================================================
-// 10-Point Electrical & Layout Audit Engine
+// 11-Point Electrical, Layout & Power-Strategy Audit Engine
 // ============================================================================
 
-function auditSnapshot(data) {
+const VERIFICATION_BOUNDARY = {
+  verifiedLocally: [
+    '原理图 4N 导线端点连通性、引脚悬空/Near-Miss 与未拆分 T 型节点 (E01–E02)',
+    '网络标签/端口落位、多网短路与孤立网络名核查 (E03)',
+    '基于真实引脚坐标与 pinInfoMap 的单向 TVS/LED/电解电容极性核查 (E04)',
+    'MLCC 直流偏压耐压降额、C0G/NP0、I2C 上拉、SAR ADC 戴维南内阻、脏键与封装绑定 (E05–E09)',
+    '标题栏禁区与页内 NetPort 版面规范 (E10)',
+    '双稳压源同轨短接、防呆大电流口 P-MOS 热瓶颈、AMS1117 纯 MLCC ESR 与多级保险丝策略 (E11)',
+  ],
+  mustVerifyInClient: [
+    '嘉立创 EDA 客户端原生 DRC / ERC（含自定义规则、差分对与阻抗约束）',
+    'PCB 真实铺铜填充、孤岛死铜、大电流过孔载流与回流路径连续性',
+    '3D 结构干涉、接插件机械方向与封装实物焊盘/丝印公差',
+    '实际温升测试、上电时序示波器验证与 EMC/EMI 实测',
+  ],
+};
+
+function ruleWeight(code, severity) {
+  if (severity === 'ERROR') return 15;
+  if (severity === 'WARN') {
+    return code === 'E09' || code === 'E10' ? 2 : 5;
+  }
+  return 0;
+}
+
+function defaultFix(code, severity, target, message) {
+  if (severity === 'INFO') return '无需强制修改，按需复核确认即可';
+  switch (code) {
+    case 'E01':
+      return `检查 ${target} 引脚坐标（使用 SCH_SourcePin.getGeometry()），将导线端点精确落到引脚端头或明确标为 NC`;
+    case 'E02':
+      return `在交点/引脚处将长导线拆分为两段共享端点的正交线段，确保形成有效电气 T 型节点`;
+    case 'E03':
+      return `检查 ${target} 处网络符号/端口位置与命名，确保落在导线端点且同一连通图只绑定唯一网络名`;
+    case 'E04':
+      return `核实 ${target} 引脚 K/A 或 +/- 真实网表连接并翻转器件方向（切勿仅凭 rotation 角度判断）`;
+    case 'E05':
+      if (/MLCC/.test(message)) return `将 ${target} 替换为额定耐压 ≥ 2×–3× 电源轨电压的 X7R/X5R 电容（如 5V 轨选 16V/25V）`;
+      if (/C0G|NP0/.test(message)) return `将 ${target} 替换为 C0G/NP0 Ⅰ类陶瓷电容`;
+      if (/板载 3\.3V LDO/.test(message)) return `确认 ${target} 是否自带板载 LDO：若是则改喂 +5V 或绕过 LDO 接其 3VO 引脚`;
+      return `在 ${target} 供电脚就近补足 100nF + 10uF 退耦电容或改由独立稳压轨供电`;
+    case 'E06':
+      return `在电源入口最前端（TVS 之前）串联按总峰值选型的保险丝/PTC，并按接口防呆情况评估防反接`;
+    case 'E07':
+      return `在 ${target} 预留一组上拉电阻焊盘（多模块时可先标 NC），并用 calc i2c 核实并联等效阻值 ≥ 1.2kΩ 且 t_r 达标`;
+    case 'E08':
+      return `在 ${target} 紧邻 ADC 引脚对地并联 10nF–100nF 电荷池电容（或调小分压阻值使 R_th ≤ 10kΩ）`;
+    case 'E09':
+      if (/Footprint/.test(message)) return `通过标准器件库重新绑定 ${target} 的有效 Footprint 封装，严禁放置裸符号`;
+      return `通过 sch_PrimitiveComponent.get + modify 清理 ${target} 带多余双引号的脏属性键，保留原 supplierId 与 Value`;
+    case 'E10':
+      return `将 ${target} 移出右下角标题栏安全区（A3 保持 Y ≥ 210，避开 X ≥ 940, Y < 205）`;
+    case 'E11':
+      if (/多稳压源/.test(message)) return `断开 ${target} 上多余的稳压器输出（如将开发板 3V3 隔离为独立网络 U1_3V3），保证单轨单源`;
+      if (/P-MOS/.test(message)) return `运行 calc pmos-loss 核算温升；防呆口(XT60)建议裁剪主路单管 P-MOS，或将其移至低电流逻辑支路/改用理想二极管控制器`;
+      if (/准 LDO/.test(message)) return `将 ${target} 换为 MLCC-stable CMOS LDO（如 RT9013/ME6211/TLV757P），或在输出端并联 22–47uF 钽/铝电解电容`;
+      if (/小电流标识/.test(message)) return `核对 ${target} 装机实配 20–30A 汽车插片保险丝，并修正原理图 Value/封装标注防装错`;
+      return `按 T0/T1/T2 策略精简冗余分支 PTC（保留 T0 主保险丝，避免挤占下游 LDO Dropout 裕量）`;
+    default:
+      return `复核 ${target} 对应连线与参数配置`;
+  }
+}
+
+function auditSnapshot(data, gateOpts = {}) {
   const findings = [];
-  const push = (code, severity, target, message, detail = null) => {
-    findings.push({ code, severity, target, message, ...(detail ? { detail } : {}) });
+  const push = (code, severity, target, message, detail = null, fix = null) => {
+    findings.push({
+      code,
+      severity,
+      weight: ruleWeight(code, severity),
+      target,
+      message,
+      fix: fix || defaultFix(code, severity, target, message),
+      ...(detail ? { detail } : {}),
+    });
   };
 
   const { proj, pageInfo, netlist, components, wires, rects, polys, texts, pinGeoms } = data;
@@ -993,11 +1065,26 @@ function auditSnapshot(data) {
   push('E11', 'INFO', 'BOMStrategy', `无源与分立器件共 ${discreteParts.length} 颗、约 ${uniqueSkus.size} 种规格料号（建议按立创基础库与阻容值收敛原则控制在最精简集合）`);
 
   const counts = { ERROR: 0, WARN: 0, INFO: 0 };
-  for (const f of findings) counts[f.severity]++;
+  let totalDeduction = 0;
+  for (const f of findings) {
+    counts[f.severity]++;
+    totalDeduction += f.weight || 0;
+  }
+  const score = Math.max(0, 100 - totalDeduction);
+  const strict = Boolean(gateOpts.strict);
+  const minScore = gateOpts.minScore !== undefined && gateOpts.minScore !== null ? Number(gateOpts.minScore) : null;
+  const passed = counts.ERROR === 0 && (!strict || counts.WARN === 0) && (minScore === null || score >= minScore);
 
   return {
     project: proj?.friendlyName || proj?.name || 'unknown',
     page: pageInfo?.parentSchematicName ? `${pageInfo.parentSchematicName}/${pageInfo.name}` : 'unknown',
+    score,
+    gate: {
+      passed,
+      strict,
+      minScore,
+      deduction: totalDeduction,
+    },
     stats: {
       parts: parts.length,
       netFlags: netFlags.length,
@@ -1009,6 +1096,7 @@ function auditSnapshot(data) {
     },
     counts,
     findings,
+    verificationBoundary: VERIFICATION_BOUNDARY,
   };
 }
 
@@ -1018,10 +1106,17 @@ function auditSnapshot(data) {
 
 function formatReport(report) {
   const lines = [];
-  lines.push(`=== JLCEDA 原理图电气与版面审计报告 ===`);
+  lines.push(`=== JLCEDA 原理图电气与电源策略审计报告 (E01–E11) ===`);
   lines.push(`工程: ${report.project} | 图页: ${report.page}`);
   lines.push(`图元: ${report.stats.parts} 器件, ${report.stats.netFlags} NetFlag, ${report.stats.netPorts} NetPort, ${report.stats.wires} 导线, ${report.stats.rects} 矩形, ${report.stats.texts} 文本`);
-  lines.push(`汇总: ERROR=${report.counts.ERROR}, WARN=${report.counts.WARN}, INFO=${report.counts.INFO}`);
+  const gateTag = report.gate.passed ? 'PASS' : 'FAIL';
+  const gateMeta = [
+    `评分=${report.score}/100`,
+    `门禁=${gateTag}`,
+    report.gate.strict ? 'strict=on' : null,
+    report.gate.minScore !== null ? `min-score=${report.gate.minScore}` : null,
+  ].filter(Boolean).join(' | ');
+  lines.push(`汇总: ERROR=${report.counts.ERROR}, WARN=${report.counts.WARN}, INFO=${report.counts.INFO} | ${gateMeta}`);
   lines.push('');
 
   for (const sev of ['ERROR', 'WARN', 'INFO']) {
@@ -1030,8 +1125,15 @@ function formatReport(report) {
     lines.push(`--- ${sev} (${list.length}) ---`);
     for (const f of list) {
       lines.push(`[${f.code}] ${f.target}: ${f.message}`);
+      if (sev !== 'INFO' && f.fix) {
+        lines.push(`      fix: ${f.fix}`);
+      }
     }
     lines.push('');
+  }
+  lines.push('--- 校验边界提醒（客户端仍须复核） ---');
+  for (const item of report.verificationBoundary.mustVerifyInClient) {
+    lines.push(`- ${item}`);
   }
   return lines.join('\n');
 }
@@ -1044,32 +1146,51 @@ function main() {
     return;
   }
 
-  const cliPath = findCliExecutable(opts.cli);
-  const sessRes = runCli(cliPath, ['session', 'list']);
-  if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
-    throw new Error(`No alive lceda-pro/easyeda-pro editor session found: ${JSON.stringify(sessRes)}`);
-  }
-  const picked = opts.session
-    ? sessRes.value.find((s) => s.sessionId === opts.session)
-    : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
-  if (!picked) throw new Error(`Session not found: ${opts.session}`);
+  const gateOpts = {
+    strict: Boolean(opts.strict),
+    minScore: opts['min-score'] !== undefined ? numOpt(opts, 'min-score', 0) : null,
+  };
 
-  const invRes = runCli(cliPath, ['invoke', '--session', picked.sessionId, '--code-file', '-'], INVOKE_COLLECTOR_JS);
-  if (!invRes.ok || !invRes.value) {
-    throw new Error(`CLI invoke failed: ${JSON.stringify(invRes)}`);
+  let snapshot;
+  if (opts.snapshot) {
+    snapshot = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8'));
+  } else {
+    const cliPath = findCliExecutable(opts.cli);
+    const sessRes = runCli(cliPath, ['session', 'list']);
+    if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
+      throw new Error(`No alive lceda-pro/easyeda-pro editor session found: ${JSON.stringify(sessRes)}`);
+    }
+    const picked = opts.session
+      ? sessRes.value.find((s) => s.sessionId === opts.session)
+      : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
+    if (!picked) throw new Error(`Session not found: ${opts.session}`);
+
+    const invRes = runCli(cliPath, ['invoke', '--session', picked.sessionId, '--code-file', '-'], INVOKE_COLLECTOR_JS);
+    if (!invRes.ok || !invRes.value) {
+      throw new Error(`CLI invoke failed: ${JSON.stringify(invRes)}`);
+    }
+    snapshot = invRes.value;
   }
 
-  const report = auditSnapshot(invRes.value);
+  const report = auditSnapshot(snapshot, gateOpts);
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
     console.log(formatReport(report));
   }
+  if (!report.gate.passed) {
+    process.exitCode = 1;
+  }
 }
 
-try {
-  main();
-} catch (err) {
-  console.error(`AUDIT_ERROR: ${err.message}`);
-  process.exit(1);
+export { auditSnapshot, runCalc, formatReport, VERIFICATION_BOUNDARY };
+
+const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isEntrypoint) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`AUDIT_ERROR: ${err.message}`);
+    process.exit(1);
+  }
 }

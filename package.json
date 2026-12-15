@@ -1,0 +1,17 @@
+{
+  "name": "jlceda-pro-skill",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "JLCEDA Pro / EasyEDA Pro AI Agent skill, power architecture strategy guide, and E01-E11 read-only electrical audit suite.",
+  "scripts": {
+    "audit": "node scripts/sch-electrical-audit.mjs",
+    "audit:strict": "node scripts/sch-electrical-audit.mjs --strict --min-score 90",
+    "eval": "node eval/run-eval.mjs",
+    "test": "node --check scripts/sch-electrical-audit.mjs && node eval/run-eval.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

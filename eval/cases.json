@@ -1,0 +1,317 @@
+{
+  "version": "2.0.0",
+  "auditCases": [
+    {
+      "id": "healthy-clean-board",
+      "description": "健康基准板：单轨单源、CMOS LDO、正确 TVS 极性、25V MLCC、ADC 电荷池电容、无标题栏侵入",
+      "gate": { "strict": true, "minScore": 100 },
+      "expect": {
+        "passed": true,
+        "minScore": 100,
+        "errorCount": 0,
+        "warnCount": 0
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_HealthyBoard" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1", "titleBlockData": { "Width": { "value": 1655 } } },
+        "netlist": {
+          "components": {
+            "u-ldo": { "props": { "Designator": "U1", "Footprint": "SOT-23-5", "Manufacturer Part": "RT9013-33GB" }, "pinInfoMap": { "1": { "net": "+5V", "name": "VIN" }, "2": { "net": "GND", "name": "GND" }, "5": { "net": "+3V3", "name": "VOUT" } } },
+            "u-d1": { "props": { "Designator": "D1", "Footprint": "SMB", "Type": "TVS", "Manufacturer Part": "SMBJ16A" }, "pinInfoMap": { "1": { "net": "+5V", "name": "K" }, "2": { "net": "GND", "name": "A" } } },
+            "u-f1": { "props": { "Designator": "F1", "Footprint": "F1206", "Manufacturer Part": "1206L100" }, "pinInfoMap": { "1": { "net": "+5V", "name": "1" }, "2": { "net": "+5V", "name": "2" } } },
+            "u-c1": { "props": { "Designator": "C1", "Footprint": "C0603", "Temperature Coefficient": "X7R", "Voltage Rating": "25V", "Value": "10uF" }, "pinInfoMap": { "1": { "net": "+3V3", "name": "1" }, "2": { "net": "GND", "name": "2" } } },
+            "u-r1": { "props": { "Designator": "R1", "Footprint": "R0603", "Value": "100k" }, "pinInfoMap": { "1": { "net": "+5V", "name": "1" }, "2": { "net": "BAT_ADC", "name": "2" } } },
+            "u-r2": { "props": { "Designator": "R2", "Footprint": "R0603", "Value": "47k" }, "pinInfoMap": { "1": { "net": "BAT_ADC", "name": "1" }, "2": { "net": "GND", "name": "2" } } },
+            "u-c2": { "props": { "Designator": "C2", "Footprint": "C0603", "Temperature Coefficient": "X7R", "Voltage Rating": "25V", "Value": "100nF" }, "pinInfoMap": { "1": { "net": "BAT_ADC", "name": "1" }, "2": { "net": "GND", "name": "2" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-ldo", "designator": "U1", "name": "RT9013-33GB", "footprint": { "name": "SOT-23-5" }, "x": 200, "y": 500, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-d1", "designator": "D1", "name": "SMBJ16A", "footprint": { "name": "SMB" }, "x": 100, "y": 500, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p3", "uniqueId": "u-f1", "designator": "F1", "name": "1206L100", "footprint": { "name": "F1206" }, "x": 60, "y": 500, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p4", "uniqueId": "u-c1", "designator": "C1", "name": "10uF", "footprint": { "name": "C0603" }, "x": 260, "y": 500, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p5", "uniqueId": "u-r1", "designator": "R1", "name": "100k", "footprint": { "name": "R0603" }, "x": 400, "y": 500, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p6", "uniqueId": "u-r2", "designator": "R2", "name": "47k", "footprint": { "name": "R0603" }, "x": 400, "y": 440, "rotation": 0 },
+          { "componentType": "part", "primitiveId": "p7", "uniqueId": "u-c2", "designator": "C2", "name": "100nF", "footprint": { "name": "C0603" }, "x": 440, "y": 440, "rotation": 0 },
+          { "componentType": "netflag", "primitiveId": "nf1", "net": "+5V", "x": 100, "y": 520 },
+          { "componentType": "netflag", "primitiveId": "nf2", "net": "+5V", "x": 200, "y": 520 },
+          { "componentType": "netflag", "primitiveId": "nf3", "net": "+3V3", "x": 260, "y": 520 },
+          { "componentType": "netflag", "primitiveId": "nf4", "net": "+3V3", "x": 220, "y": 520 },
+          { "componentType": "netflag", "primitiveId": "nf5", "net": "GND", "x": 100, "y": 480 }
+        ],
+        "wires": [
+          { "primitiveId": "w1", "net": "+5V", "line": [60, 520, 100, 520, 100, 520, 200, 520, 200, 520, 200, 560, 200, 560, 400, 560, 400, 560, 400, 520] },
+          { "primitiveId": "w2", "net": "+3V3", "line": [220, 520, 260, 520] },
+          { "primitiveId": "w3", "net": "BAT_ADC", "line": [400, 470, 440, 470] },
+          { "primitiveId": "w4", "net": "GND", "line": [100, 480, 200, 480, 200, 480, 260, 480, 260, 480, 260, 420, 260, 420, 400, 420, 400, 420, 440, 420] }
+        ],
+        "rects": [{ "topLeftX": 40, "topLeftY": 600, "width": 500, "height": 240 }],
+        "polys": [],
+        "texts": [{ "x": 500, "y": 380, "content": "电源模块" }],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "VIN", "x": 200, "y": 520 }, { "pinNumber": "2", "pinName": "GND", "x": 200, "y": 480 }, { "pinNumber": "5", "pinName": "VOUT", "x": 220, "y": 520 }],
+          "p2": [{ "pinNumber": "1", "pinName": "K", "x": 100, "y": 520 }, { "pinNumber": "2", "pinName": "A", "x": 100, "y": 480 }],
+          "p3": [{ "pinNumber": "1", "pinName": "1", "x": 60, "y": 520 }, { "pinNumber": "2", "pinName": "2", "x": 100, "y": 520 }],
+          "p4": [{ "pinNumber": "1", "pinName": "1", "x": 260, "y": 520 }, { "pinNumber": "2", "pinName": "2", "x": 260, "y": 480 }],
+          "p5": [{ "pinNumber": "1", "pinName": "1", "x": 400, "y": 520 }, { "pinNumber": "2", "pinName": "2", "x": 400, "y": 470 }],
+          "p6": [{ "pinNumber": "1", "pinName": "1", "x": 400, "y": 470 }, { "pinNumber": "2", "pinName": "2", "x": 400, "y": 420 }],
+          "p7": [{ "pinNumber": "1", "pinName": "1", "x": 440, "y": 470 }, { "pinNumber": "2", "pinName": "2", "x": 440, "y": 420 }]
+        }
+      }
+    },
+    {
+      "id": "dual-ldo-rail-short",
+      "description": "双稳压源同轨短接：外部 AMS1117 +3V3 与 ESP32-S3 板载 3V3 共用同一网络",
+      "gate": { "strict": false },
+      "expect": {
+        "passed": false,
+        "mustInclude": [{ "code": "E11", "severity": "ERROR", "match": "多稳压源输出同轨短接冲突" }]
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_DualLDOShort" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1" },
+        "netlist": {
+          "components": {
+            "u-mcu": { "props": { "Designator": "U1", "Footprint": "ESP32_DEVKIT", "Manufacturer Part": "ESP32-S3-DevKitC" }, "pinInfoMap": { "1": { "net": "+3V3", "name": "3V3" }, "2": { "net": "+5V", "name": "5V" }, "3": { "net": "GND", "name": "GND" } } },
+            "u-ldo": { "props": { "Designator": "U10", "Footprint": "SOT-223", "Manufacturer Part": "AMS1117-3.3" }, "pinInfoMap": { "1": { "net": "GND", "name": "GND" }, "2": { "net": "+3V3", "name": "VOUT" }, "3": { "net": "+5V", "name": "VIN" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-mcu", "designator": "U1", "name": "ESP32-S3-DevKitC", "footprint": { "name": "ESP32_DEVKIT" }, "x": 200, "y": 500 },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-ldo", "designator": "U10", "name": "AMS1117-3.3", "footprint": { "name": "SOT-223" }, "x": 400, "y": 500 }
+        ],
+        "wires": [
+          { "primitiveId": "w1", "net": "+3V3", "line": [200, 520, 400, 520] },
+          { "primitiveId": "w2", "net": "+5V", "line": [200, 500, 400, 500] },
+          { "primitiveId": "w3", "net": "GND", "line": [200, 480, 400, 480] }
+        ],
+        "rects": [],
+        "polys": [],
+        "texts": [],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "3V3", "x": 200, "y": 520 }, { "pinNumber": "2", "pinName": "5V", "x": 200, "y": 500 }, { "pinNumber": "3", "pinName": "GND", "x": 200, "y": 480 }],
+          "p2": [{ "pinNumber": "1", "pinName": "GND", "x": 400, "y": 480 }, { "pinNumber": "2", "pinName": "VOUT", "x": 400, "y": 520 }, { "pinNumber": "3", "pinName": "VIN", "x": 400, "y": 500 }]
+        }
+      }
+    },
+    {
+      "id": "keyed-xt60-high-current-pmos",
+      "description": "策略防过度设计：防呆 XT60 + 20A 舵机母线串单管 TO-252 P-MOS + 3A 主保险丝标识 + 三级保险丝",
+      "gate": { "strict": true },
+      "expect": {
+        "passed": false,
+        "mustInclude": [
+          { "code": "E11", "severity": "WARN", "match": "串联单管 P-MOS" },
+          { "code": "E11", "severity": "WARN", "match": "小电流标识" },
+          { "code": "E11", "severity": "WARN", "match": "3 级保险丝与 PTC" }
+        ]
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_OverDesignPower" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1" },
+        "netlist": {
+          "components": {
+            "u-j1": { "props": { "Designator": "J1", "Footprint": "XT60-M", "Manufacturer Part": "XT60PW-M" }, "pinInfoMap": { "1": { "net": "$1N1", "name": "+" }, "2": { "net": "GND", "name": "-" } } },
+            "u-f1": { "props": { "Designator": "F1", "Footprint": "AUTO-FUSE-3A", "Manufacturer Part": "汽车中号保险丝座" }, "pinInfoMap": { "1": { "net": "$1N1", "name": "1" }, "2": { "net": "$1N2", "name": "2" } } },
+            "u-q1": { "props": { "Designator": "Q1", "Footprint": "TO-252", "Manufacturer Part": "AOD4185", "Description": "P沟道 40V 40A" }, "pinInfoMap": { "1": { "net": "GND", "name": "G" }, "2": { "net": "$1N2", "name": "D" }, "3": { "net": "VBAT", "name": "S" } } },
+            "u-u2": { "props": { "Designator": "U2", "Footprint": "CR3525", "Manufacturer Part": "CR3525_ADJ" }, "pinInfoMap": { "1": { "net": "VBAT", "name": "IN+" }, "2": { "net": "V_SERVO", "name": "OUT+" } } },
+            "u-f2": { "props": { "Designator": "F2", "Footprint": "F1812", "Manufacturer Part": "1812L200" }, "pinInfoMap": { "1": { "net": "VBAT", "name": "1" }, "2": { "net": "+5V", "name": "2" } } },
+            "u-f3": { "props": { "Designator": "F3", "Footprint": "F1812", "Manufacturer Part": "1812L110" }, "pinInfoMap": { "1": { "net": "+5V", "name": "1" }, "2": { "net": "+3V3", "name": "2" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-j1", "designator": "J1", "name": "XT60PW-M", "footprint": { "name": "XT60-M" } },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-f1", "designator": "F1", "name": "汽车中号保险丝座", "footprint": { "name": "AUTO-FUSE-3A" } },
+          { "componentType": "part", "primitiveId": "p3", "uniqueId": "u-q1", "designator": "Q1", "name": "AOD4185", "footprint": { "name": "TO-252" } },
+          { "componentType": "part", "primitiveId": "p4", "uniqueId": "u-u2", "designator": "U2", "name": "CR3525_ADJ", "footprint": { "name": "CR3525" } },
+          { "componentType": "part", "primitiveId": "p5", "uniqueId": "u-f2", "designator": "F2", "name": "1812L200", "footprint": { "name": "F1812" } },
+          { "componentType": "part", "primitiveId": "p6", "uniqueId": "u-f3", "designator": "F3", "name": "1812L110", "footprint": { "name": "F1812" } }
+        ],
+        "wires": [
+          { "primitiveId": "w1", "net": "$1N1", "line": [100, 500, 140, 500] },
+          { "primitiveId": "w2", "net": "$1N2", "line": [160, 500, 200, 500] },
+          { "primitiveId": "w3", "net": "VBAT", "line": [220, 500, 260, 500, 260, 500, 300, 500] },
+          { "primitiveId": "w4", "net": "+5V", "line": [320, 500, 360, 500] }
+        ],
+        "rects": [],
+        "polys": [],
+        "texts": [],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "+", "x": 100, "y": 500 }, { "pinNumber": "2", "pinName": "-", "x": 100, "y": 460 }],
+          "p2": [{ "pinNumber": "1", "pinName": "1", "x": 140, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 160, "y": 500 }],
+          "p3": [{ "pinNumber": "1", "pinName": "G", "x": 200, "y": 460 }, { "pinNumber": "2", "pinName": "D", "x": 200, "y": 500 }, { "pinNumber": "3", "pinName": "S", "x": 220, "y": 500 }],
+          "p4": [{ "pinNumber": "1", "pinName": "IN+", "x": 260, "y": 500 }, { "pinNumber": "2", "pinName": "OUT+", "x": 260, "y": 460 }],
+          "p5": [{ "pinNumber": "1", "pinName": "1", "x": 300, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 320, "y": 500 }],
+          "p6": [{ "pinNumber": "1", "pinName": "1", "x": 360, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 380, "y": 500 }]
+        }
+      }
+    },
+    {
+      "id": "ams1117-pure-mlcc-and-derating",
+      "description": "模拟电源规则：AMS1117 纯 MLCC 输出 ESR 风险 + 10V X5R 挂 5V 降额不足 + 传感器模块板载 LDO 喂 3.3V",
+      "gate": { "minScore": 90 },
+      "expect": {
+        "passed": false,
+        "mustInclude": [
+          { "code": "E11", "severity": "WARN", "match": "准 LDO AMS1117-3.3" },
+          { "code": "E05", "severity": "WARN", "match": "耐压裕量不足" },
+          { "code": "E05", "severity": "WARN", "match": "若模块板载 3.3V LDO" }
+        ]
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_AnalogRules" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1" },
+        "netlist": {
+          "components": {
+            "u-ldo": { "props": { "Designator": "U10", "Footprint": "SOT-223", "Manufacturer Part": "AMS1117-3.3" }, "pinInfoMap": { "1": { "net": "GND", "name": "GND" }, "2": { "net": "+3V3", "name": "VOUT" }, "3": { "net": "+5V", "name": "VIN" } } },
+            "u-c1": { "props": { "Designator": "C1", "Footprint": "C0805", "Temperature Coefficient": "X5R", "Voltage Rating": "10V", "Value": "22uF" }, "pinInfoMap": { "1": { "net": "+5V", "name": "1" }, "2": { "net": "GND", "name": "2" } } },
+            "u-c2": { "props": { "Designator": "C2", "Footprint": "C0805", "Temperature Coefficient": "X7R", "Voltage Rating": "25V", "Value": "22uF" }, "pinInfoMap": { "1": { "net": "+3V3", "name": "1" }, "2": { "net": "GND", "name": "2" } } },
+            "u-s1": { "props": { "Designator": "U6", "Footprint": "HDR-8P", "Manufacturer Part": "GY_BNO055_8P" }, "pinInfoMap": { "1": { "net": "+3V3", "name": "VIN" }, "2": { "net": "GND", "name": "GND" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-ldo", "designator": "U10", "name": "AMS1117-3.3", "footprint": { "name": "SOT-223" } },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-c1", "designator": "C1", "name": "22uF", "footprint": { "name": "C0805" } },
+          { "componentType": "part", "primitiveId": "p3", "uniqueId": "u-c2", "designator": "C2", "name": "22uF", "footprint": { "name": "C0805" } },
+          { "componentType": "part", "primitiveId": "p4", "uniqueId": "u-s1", "designator": "U6", "name": "GY_BNO055_8P", "footprint": { "name": "HDR-8P" } }
+        ],
+        "wires": [
+          { "primitiveId": "w1", "net": "+5V", "line": [100, 500, 140, 500] },
+          { "primitiveId": "w2", "net": "+3V3", "line": [180, 500, 220, 500, 220, 500, 260, 500] },
+          { "primitiveId": "w3", "net": "GND", "line": [100, 460, 140, 460, 140, 460, 220, 460, 220, 460, 260, 460] }
+        ],
+        "rects": [],
+        "polys": [],
+        "texts": [],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "GND", "x": 140, "y": 460 }, { "pinNumber": "2", "pinName": "VOUT", "x": 180, "y": 500 }, { "pinNumber": "3", "pinName": "VIN", "x": 140, "y": 500 }],
+          "p2": [{ "pinNumber": "1", "pinName": "1", "x": 100, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 100, "y": 460 }],
+          "p3": [{ "pinNumber": "1", "pinName": "1", "x": 220, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 220, "y": 460 }],
+          "p4": [{ "pinNumber": "1", "pinName": "VIN", "x": 260, "y": 500 }, { "pinNumber": "2", "pinName": "GND", "x": 260, "y": 460 }]
+        }
+      }
+    },
+    {
+      "id": "tvs-reverse-and-adc-no-cap",
+      "description": "硬缺陷拦截：单向 TVS 反接 + 高阻 ADC 分压无电荷池电容 + 未拆分 T 型导线",
+      "gate": { "strict": false },
+      "expect": {
+        "passed": false,
+        "mustInclude": [
+          { "code": "E04", "severity": "ERROR", "match": "单向 TVS 极性反接" },
+          { "code": "E08", "severity": "ERROR", "match": "未并接对地电荷池电容" },
+          { "code": "E02", "severity": "ERROR", "match": "未拆分 T 型节点" }
+        ]
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_HardDefects" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1" },
+        "netlist": {
+          "components": {
+            "u-d1": { "props": { "Designator": "D1", "Footprint": "SMB", "Type": "TVS", "Manufacturer Part": "SMBJ16A" }, "pinInfoMap": { "1": { "net": "GND", "name": "K" }, "2": { "net": "VBAT", "name": "A" } } },
+            "u-r1": { "props": { "Designator": "R1", "Footprint": "R0603", "Value": "330k" }, "pinInfoMap": { "1": { "net": "VBAT", "name": "1" }, "2": { "net": "BAT_ADC", "name": "2" } } },
+            "u-r2": { "props": { "Designator": "R2", "Footprint": "R0603", "Value": "47k" }, "pinInfoMap": { "1": { "net": "BAT_ADC", "name": "1" }, "2": { "net": "GND", "name": "2" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-d1", "designator": "D1", "name": "SMBJ16A", "footprint": { "name": "SMB" } },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-r1", "designator": "R1", "name": "330k", "footprint": { "name": "R0603" } },
+          { "componentType": "part", "primitiveId": "p3", "uniqueId": "u-r2", "designator": "R2", "name": "47k", "footprint": { "name": "R0603" } }
+        ],
+        "wires": [
+          { "primitiveId": "w1", "net": "VBAT", "line": [100, 500, 300, 500] },
+          { "primitiveId": "w2", "net": "VBAT", "line": [200, 500, 200, 540] },
+          { "primitiveId": "w3", "net": "BAT_ADC", "line": [300, 460, 300, 440] },
+          { "primitiveId": "w4", "net": "GND", "line": [100, 460, 300, 400] }
+        ],
+        "rects": [],
+        "polys": [],
+        "texts": [],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "K", "x": 100, "y": 460 }, { "pinNumber": "2", "pinName": "A", "x": 100, "y": 500 }],
+          "p2": [{ "pinNumber": "1", "pinName": "1", "x": 300, "y": 500 }, { "pinNumber": "2", "pinName": "2", "x": 300, "y": 460 }],
+          "p3": [{ "pinNumber": "1", "pinName": "1", "x": 300, "y": 440 }, { "pinNumber": "2", "pinName": "2", "x": 300, "y": 400 }]
+        }
+      }
+    },
+    {
+      "id": "i2c-and-layout-keepout",
+      "description": "总线与版面规范：I2C 缺少上拉焊盘 + 标题栏右下角禁区侵入 + 脏双引号属性键",
+      "gate": { "strict": true },
+      "expect": {
+        "passed": false,
+        "mustInclude": [
+          { "code": "E07", "severity": "WARN", "match": "未放置上拉电阻焊盘" },
+          { "code": "E09", "severity": "WARN", "match": "多余双引号的脏属性键" },
+          { "code": "E10", "severity": "WARN", "match": "侵入右下角标题栏安全区" }
+        ]
+      },
+      "snapshot": {
+        "proj": { "friendlyName": "Eval_LayoutAndI2C" },
+        "pageInfo": { "parentSchematicName": "Schematic1", "name": "P1", "titleBlockData": { "Width": { "value": 1655 } } },
+        "netlist": {
+          "components": {
+            "u-m": { "props": { "Designator": "U1", "Footprint": "QFN48", "\"Dirty Key\"": "1" }, "pinInfoMap": { "1": { "net": "I2C0_SDA", "name": "SDA" } } },
+            "u-s": { "props": { "Designator": "U2", "Footprint": "SOT23" }, "pinInfoMap": { "1": { "net": "I2C0_SDA", "name": "SDA" } } }
+          }
+        },
+        "components": [
+          { "componentType": "part", "primitiveId": "p1", "uniqueId": "u-m", "designator": "U1", "name": "MCU", "footprint": { "name": "QFN48" } },
+          { "componentType": "part", "primitiveId": "p2", "uniqueId": "u-s", "designator": "U2", "name": "SENSOR", "footprint": { "name": "SOT23" } }
+        ],
+        "wires": [{ "primitiveId": "w1", "net": "I2C0_SDA", "line": [100, 500, 200, 500] }],
+        "rects": [{ "topLeftX": 1000, "topLeftY": 300, "width": 400, "height": 150 }],
+        "polys": [],
+        "texts": [],
+        "pinGeoms": {
+          "p1": [{ "pinNumber": "1", "pinName": "SDA", "x": 100, "y": 500 }],
+          "p2": [{ "pinNumber": "1", "pinName": "SDA", "x": 200, "y": 500 }]
+        }
+      }
+    }
+  ],
+  "calcCases": [
+    {
+      "id": "calc-pmos-loss-20a",
+      "subcmd": "pmos-loss",
+      "opts": { "i-load": "20", "rdson-mohm": "13.5", "rtheta": "50", "ta": "25" },
+      "expect": { "p_loss_25c_w": 5.4, "p_loss_hot_w": 8.1, "thermal_pass_25c": false, "thermal_pass_hot": false }
+    },
+    {
+      "id": "calc-ldo-headroom",
+      "subcmd": "ldo",
+      "opts": { "vin-max": "5.2", "vin-min": "4.8", "vout": "3.3", "iout": "0.6", "rtheta": "80", "vdrop": "1.1", "tjmax": "125" },
+      "expect": { "headroom_pass": true, "thermal_pass": false }
+    },
+    {
+      "id": "calc-buck-tps54331",
+      "subcmd": "buck",
+      "opts": { "vin-min": "9", "vin-nom": "11.1", "vin-max": "12.6", "vout": "5", "iout": "2", "fsw-khz": "570", "l-uh": "6.8", "isat": "4.3", "idc": "3" },
+      "expect": { "isat_pass": true, "idc_pass": true }
+    },
+    {
+      "id": "calc-divider-bat",
+      "subcmd": "divider",
+      "opts": { "vin": "12.6", "rtop": "330000", "rbot": "47000", "tol": "1" },
+      "expect": { "needs_charge_bucket_cap": true }
+    },
+    {
+      "id": "calc-i2c-fast",
+      "subcmd": "i2c",
+      "opts": { "vdd": "3.3", "rp": "10000,4700,10000,10000", "cbus-pf": "120", "speed": "400" },
+      "expect": { "rise_pass": true, "sink_pass": true }
+    },
+    {
+      "id": "calc-lc-peaking",
+      "subcmd": "lc-damping",
+      "opts": { "l-uh": "10", "c-uf": "10", "esr-mohm": "20" },
+      "expect": { "peaking_risk": true }
+    },
+    {
+      "id": "calc-crystal-12pf",
+      "subcmd": "crystal",
+      "opts": { "cl-pf": "12", "cstray-pf": "4" },
+      "expect": { "c1_c2_recommended_pf": 16 }
+    }
+  ]
+}

@@ -6,6 +6,11 @@ description: >-
   Source APIs & .eprj3) or the jlc-eda-mcp bridge server. Use whenever reading,
   creating, auditing, tidying, or exporting JLCEDA schematics, symbols,
   footprints, PCBs, or library devices.
+license: MIT
+compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client v4.1.70+ (CLI/audit) or jlc-eda-mcp
+metadata:
+  author: qtfyzzl
+  version: "2.0.0"
 ---
 
 # 嘉立创EDA专业版（JLCEDA Pro）AI 操作与工程规范
@@ -81,7 +86,15 @@ description: >-
    - `sch_ManufactureData.getNetlistFile()`、`getRenderImage` 等返回 `File`/`Blob` 的接口，通过 JSON MCP 调用仅返回 `{}`；而在 CLI `invoke` JS 内可通过 `File.text()` / `FileReader.readAsDataURL()` 读取，且 `eda.sch_Netlist.getNetlist('JLCEDA')` 可直接返回结构化 JSON 字符串。
    - **严禁仅凭 `rotation` 判断元件方向或极性**：不同立创库器件的 `0°` 默认方向各异（实测如 `CL31A226MPHNNNE` 在 `rot=0` 时为垂直放置，而 `SMBJ16A` `rot=270` 与 `SMBJ7.5A` `rot=90` 均为阴极朝上、阳极朝下）。必须通过 `SCH_SourcePin.getGeometry()`（无本体包围盒的自定义符号返回空列表时回退 `getAllPinsByPrimitiveId()`）+ `pinInfoMap` 核实真实引脚坐标与连接网络。
    - 封装页（`documentType: 4`）禁止调 `pcb_Drc.check`（会触发 `30000ms` 超时）。
-   - `sch_Drc.check(true, false, true)` 仅返回 `boolean` 时，务必运行 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) 完成全图 `4N` 导线连通与模拟/电源规则核查。
+   - `sch_Drc.check(true, false, true)` 仅返回 `boolean` 时，务必运行 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) 完成全图 `4N` 导线连通、模拟/电源规则与 E01–E11 百分制门禁核查（支持 `--strict`、`--min-score 90`、`--json`，每条报错均自带 `fix:` 建议）。
+
+## 校验责任边界（严禁虚报“已可投产”）
+
+| 本地只读脚本已证明（有确定性证据） | 嘉立创 EDA 客户端仍必须复核（本地无证据） |
+| :--- | :--- |
+| 原理图 4N 导线端点连通、引脚悬空、未拆分 T 型节点、多网短路（`E01–E03`） | 客户端完整原生 DRC/ERC（自定义规则、差分对、阻抗） |
+| 基于真实引脚坐标与网表的 TVS/LED/电解极性、MLCC 降额、I2C/ADC 与封装绑定（`E04–E09`） | PCB 真实铺铜填充、孤岛死铜、大电流过孔载流与回流路径 |
+| 标题栏禁区、页内 NetPort 与双稳压源冲突 / P-MOS 热瓶颈 / AMS1117 ESR 策略（`E10–E11`） | 3D 结构干涉、实物封装公差、温升与上电时序实测 |
 
 ## 防弹窗与工程库/器件关联优化规范（重要）
 

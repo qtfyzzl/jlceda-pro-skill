@@ -1,0 +1,36 @@
+name: Release Skill Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run regression eval before packaging
+        run: npm test
+
+      - name: Build jlceda-pro-skill.zip
+        run: |
+          mkdir -p dist/jlceda-pro
+          cp -r SKILL.md README.md LICENSE package.json references scripts eval dist/jlceda-pro/
+          (cd dist && zip -r ../jlceda-pro-skill.zip jlceda-pro)
+          ls -lh jlceda-pro-skill.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: jlceda-pro-skill.zip
+          generate_release_notes: true

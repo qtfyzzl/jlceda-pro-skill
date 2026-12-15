@@ -1,72 +1,118 @@
 # jlceda-pro-skill
 
-面向 **嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）** 的 AI Agent 工程规范、电路审校指南与零修改只读电气审计脚本库。
+面向 **嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）** 的 AI Agent 工程规范、电源架构策略指南、零修改只读质量门禁脚本与离线回归评测套件。
 
-支持双通道协同驱动：
-- **官方内置 CLI（`lceda-pro` / `easyeda-pro v4.1.70+`）**：渐进式 `doc api` / `doc format` 查询、`SCH_Source*` 异步数据源读写、`waitForPersistReady` / `waitForAllDocsConsistent` 双等待屏障与 `.eprj3` 双向同步。
-- **MCP 网关通道（`jlc-eda-mcp`）**：兼容 v3.x / v4.x WebSocket Bridge API，集成高频防弹窗、防 `30000ms` 超时与实测避坑清单。
+---
+
+## 系统架构（Skill 工程大脑 + 双通道执行层）
+
+采用 **官方 CLI 直连为主 + 内置 WS Bridge 的 MCP 兼容通道为辅** 的双通道架构（区别于外置独立 HTTP Bridge 方案，MCP 通道将 WebSocket Bridge 内置在 `jlc-eda-mcp` 进程内，少一跳转发、免多开后台服务）：
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│                        AI Agent / AI IDE (Engineering Brain)               │
+│  SKILL.md + references/ (电源树/模拟/排版/PCB) + eval/ + sch-electrical-audit │
+└───────────────────────┬─────────────────────────────────┬──────────────────┘
+                        │                                 │
+      【主通道（推荐 · 官方内置 CLI，v4.1.70+）】          【兼容通道（MCP · 内置 Bridge）】
+                        │                                 │
+              Shell / Node 脚本                       stdio (MCP)
+                        ▼                                 ▼
+         lceda-pro.exe / easyeda-pro           jlc-eda-mcp（进程内自带 WS Bridge）
+       (invoke / doc api / SCH_Source*            监听 127.0.0.1:49620-49629
+        / --mcp stdio / .eprj3)                           │
+                        │                       WS /eda（握手 easyeda-bridge）
+                        │                                 ▼
+                        │                      Run API Gateway 扩展 (.eext)
+                        │                                 │
+                        └──────────────┬──────────────────┘
+                                       ▼
+                        嘉立创 EDA 专业版桌面端 (EasyEDA Pro)
+```
 
 ---
 
 ## 核心特性
 
-1. **Power Tree First 与器件必要性分级（T0 / T1 / T2）**：先预算电源域再落图，明确区分 **T0 必要 / T1 条件必要 / T2 非必要（可裁剪或 NC）**，防止盲目堆叠大电流主路 P-MOSFET、多余多级 PTC 或重复退耦造成的过热与 BOM 膨胀。
+1. **Power Tree First 与器件必要性分级（T0 / T1 / T2）**：先建立电源域预算表再落图，明确区分 **T0 必要 / T1 条件必要 / T2 非必要（可裁剪或 NC）**，防止盲目堆叠大电流主路 P-MOSFET、多余多级 PTC 或重复退耦造成的过热与 BOM 膨胀。
 2. **模拟与电源完整性实战基准**：定量校核 LDO 压差与结温、成品传感器模块板载 LDO 欠压风险、`AMS1117`/`LM1117` 纯 MLCC ESR 稳定性、MLCC 直流偏压降额（`≥2×–3×`）、`C0G/NP0` 强制域、I2C 多模块并联上拉、SAR ADC 戴维南内阻/电荷池电容与 TVS/电解真实引脚极性。
-3. **原理图排版美学与 PCB DFM 闭环**：A3/A4 图幅选型、标题栏硬禁区避让、三行整排分区、页内零冗余 `NetPort` + `30` 单位短引线、三级文本规范，以及 P0–P7 布局优先级、Net Class 分级与 2/4 层铺铜策略。
-4. **配套 11 项只读电气与策略审计脚本 + 7 种离线计算器（[scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs)）**：零修改读取当前激活原理图并输出 `[E01]–[E11]` 诊断报告，覆盖连通性、T 型节点、极性、DC 偏压、I2C、ADC、电源策略与 BOM 收敛统计。
+3. **可闭环的 11 项只读质量门禁脚本（[scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs)）**：
+   - 零修改读取当前打开原理图，输出 **`[E01]–[E11]`** 诊断报告、**百分制量化评分（`0–100`）** 与 **每条告警自带可执行 `fix:` 修复建议**；
+   - 支持 `--strict`（零容忍 WARN）、`--min-score <N>`（分数门禁）、`--json` 与 `--snapshot <file.json>` 离线模式；
+   - 内置 7 种离线模拟/电源定量计算器（`pmos-loss` / `ldo` / `buck` / `divider` / `i2c` / `lc-damping` / `crystal`）。
+4. **离线回归评测集与 CI 保障（[eval/run-eval.mjs](eval/run-eval.mjs)）**：内置 6 套典型电路故障/健康基准快照与 7 项计算器断言，确保每次规则迭代不退化、无误报。
 
 ---
 
-## 文档目录索引
+## 本地脚本已证明 vs 客户端必须复核（校验边界）
+
+| 本地只读脚本已证明（有确定性证据） | 嘉立创 EDA 客户端仍必须复核（本地无证据，不可声称已可投产） |
+| :--- | :--- |
+| 原理图 `4N` 导线端点连通性、引脚悬空 / Near-Miss 与未拆分 T 型节点（`E01–E02`） | 客户端原生完整原理图/PCB DRC（自定义规则、差分对与阻抗约束） |
+| 网络标签/端口落位、多网短路与孤立网络名（`E03`） | PCB 真实铺铜填充、孤岛死铜、散热过孔载流与回流路径连续性 |
+| 基于真实引脚坐标与 `pinInfoMap` 的单向 TVS / LED / 电解电容极性（`E04`） | 3D 结构干涉、接插件机械方向与封装实物焊盘/丝印公差 |
+| MLCC 耐压降额、C0G/NP0、I2C 上拉、ADC 戴维南内阻、脏键与封装绑定（`E05–E09`） | 实际负载温升、上电时序示波器验证与 EMC/EMI 测试 |
+| 标题栏禁区与页内 `NetPort` 版面规范（`E10`） | 多层板真实叠层与制板厂工艺公差 |
+| 双稳压源同轨冲突、防呆大电流口 P-MOS 热瓶颈、`AMS1117` 纯 MLCC ESR 与多级保险丝策略（`E11`） | 极端工况短时浪涌与整机保护选择性实测 |
+
+---
+
+## 文档与工程目录索引
 
 | 文件 | 用途说明 |
 | :--- | :--- |
-| [SKILL.md](SKILL.md) | Agent 入口核心规范：双通道调用流程、画布单位/图层/枚举基准、API 高频避坑与防弹窗规则 |
+| [SKILL.md](SKILL.md) | Agent 入口核心规范：标准 Frontmatter、双通道调用流程、画布单位/图层/枚举基准、API 避坑与防弹窗规则 |
 | [references/power-architecture-and-bom-strategy.md](references/power-architecture-and-bom-strategy.md) | 电源架构“先规划后画图”五步法、T0/T1/T2 器件必要性分级矩阵、4 类典型场景模板与 BOM 收敛策略 |
 | [references/analog-electrical-rules.md](references/analog-electrical-rules.md) | 模拟电路与电气安全基准：LDO/Buck/Boost 降额、LC/磁珠阻尼、Op-Amp/ADC、TVS/EN 隔离、I2C/晶振与 E01–E11 说明 |
 | [references/schematic-layout-style.md](references/schematic-layout-style.md) | 原理图排版美学与网格规范：A3/A4 图幅、右下角标题栏禁区、三行齐平分区、短出线与三级文本落位 |
 | [references/pcb-layout-and-dfm.md](references/pcb-layout-and-dfm.md) | PCB 布局布线与 DFM 复核清单：转 PCB 门禁、P0–P7 优先级、Net Class、2/4 层铺铜与制造导出核查 |
 | [references/lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md) | 官方 CLI 与 `.eprj3`/`Source API` 调理规范：PowerShell 输出捕获、渐进式文档发现、等待屏障与回退策略 |
-| [scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) | 零修改只读电气与电源策略审计脚本（`[E01–E11]`）及离线定量计算器（`calc`） |
+| [scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) | 零修改只读电气与电源策略审计脚本（`[E01–E11]`、百分制门禁、`fix:` 建议）及 7 项离线计算器（`calc`） |
+| [eval/cases.json](eval/cases.json) / [eval/run-eval.mjs](eval/run-eval.mjs) | 离线回归评测集与一键验证脚本（`npm test`） |
 
 ---
 
 ## 安装与使用
 
 ### 1. 环境依赖
-- **Node.js `v18+`**（运行 `scripts/sch-electrical-audit.mjs`）
+- **Node.js `v18+`**（零第三方依赖，直接运行审计脚本与回归测试）
 - **嘉立创 EDA 专业版 `v4.1.70+`**（实测 `v4.1.128+` 支持完整 `SCH_Source*` 与 CLI `invoke` 审计）
 
 ### 2. 安装为 Agent Skill
-将本仓库直接克隆到对应 Agent 的 Skill 目录（文件夹名建议保持 `jlceda-pro`）：
+- **方式 A（Git 克隆安装）**：
+  - **Antigravity**：
+    ```bash
+    git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.gemini/config/skills/jlceda-pro
+    ```
+  - **Claude Code**：
+    ```bash
+    git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.claude/skills/jlceda-pro
+    ```
+- **方式 B（GitHub Release 压缩包）**：
+  从本仓库 Releases 下载最新 `jlceda-pro-skill.zip`，解压后的 `jlceda-pro/` 目录直接放入上述 `skills/` 目录即可。
 
-- **Antigravity**：
-  ```bash
-  git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.gemini/config/skills/jlceda-pro
-  ```
-- **Claude Code**：
-  ```bash
-  git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.claude/skills/jlceda-pro
-  ```
+> 若配合官方 CLI 自动探测脚本使用，建议保留 `%USERPROFILE%\.claude\skills\easyeda-cli\scripts\detect-easyeda-cli.ps1`（Windows）。
 
-> 若同时配合官方 CLI 探测脚本使用，建议保留 `%USERPROFILE%\.claude\skills\easyeda-cli\scripts\detect-easyeda-cli.ps1`（Windows）。
-
-### 3. 运行只读电气审计与离线计算器
-
-在嘉立创 EDA 专业版打开原理图后，直接运行（**零修改画布**）：
+### 3. 运行只读电气审计、质量门禁与回归测试
 
 ```powershell
-# 执行 E01–E11 全量只读电气、版面与电源策略审计
+# 1. 对当前打开的嘉立创 EDA 原理图执行 E01–E11 只读审计（输出百分制评分与 fix 建议）
 node scripts/sch-electrical-audit.mjs
 
-# 输出 JSON 格式报告
+# 2. 启用严格质量门禁（零容忍 WARN 且分数须 >= 90，不达标返回非 0 退出码）
+node scripts/sch-electrical-audit.mjs --strict --min-score 90
+
+# 3. 输出 JSON 报告（适合 CI 或 Agent 程序化消费）
 node scripts/sch-electrical-audit.mjs --json
+
+# 4. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器）
+npm test
 ```
 
-离线模拟与电源定量核算（不依赖打开的 EDA 窗口）：
+### 4. 离线模拟与电源定量核算（不依赖打开的 EDA 窗口）
 
 ```powershell
-# P-MOSFET 防反接热耗散与压降评估
+# P-MOSFET 防反接热耗散与压降评估（含 25°C 与热态 Rds(on) 温升）
 node scripts/sch-electrical-audit.mjs calc pmos-loss --i-load 20 --rdson-mohm 13.5 --rtheta 50 --ta 25
 
 # LDO 压差与结温校核
