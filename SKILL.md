@@ -10,7 +10,7 @@ license: MIT
 compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client (built-in CLI requires CLI-capable client release such as v4.1.70+)
 metadata:
   author: qtfyzzl
-  version: "2.4.0"
+  version: "2.5.0"
 ---
 
 # 嘉立创EDA专业版（JLCEDA Pro）AI 工程与操作规范

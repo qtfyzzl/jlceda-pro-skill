@@ -20,6 +20,7 @@ import {
   validateCircuitIr,
 } from '../scripts/ir-core.mjs';
 import { resolveDraftIr } from '../scripts/ir-resolve.mjs';
+import { compileIrPlan } from '../scripts/ir-apply-sch.mjs';
 import { snapshotToIr } from '../scripts/sch-to-ir.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -345,6 +346,100 @@ function makeSampleDraftIr() {
   draft.nets[0].pins = ['D1.K', 'U1.VIN', 'C1.1']; // drop U1.EN
   const { warnings } = resolveDraftIr(draft, MOCK_CATALOG);
   check('ir:resolve-warns-undeclared-open-pin', warnings.some((w) => w.includes('WARN_UNDECLARED_OPEN_PINS') && w.includes('U1.EN#3')));
+}
+
+// --- Phase-3 Block-Scoped Incremental Compiler Tests ---
+
+// IR-12: Zero-diff idempotency when canonical IR matches live canvas
+{
+  const snap = suite.auditCases[0].snapshot;
+  const ir = snapshotToIr(snap);
+  const lock = computeBlockDigests(ir);
+  const plan = compileIrPlan(ir, snap, lock);
+  check(
+    'ir:compile-zero-diff-when-clean',
+    plan.dirtyBlocks.length === 0 &&
+      plan.unchangedBlocks.length === ir.blocks.length &&
+      plan.opsCounts.addParts === 0 &&
+      plan.opsCounts.updateParts === 0 &&
+      plan.opsCounts.addWires === 0,
+  );
+}
+
+// IR-13: Block-scoped diff isolates dirty block & updates existing part in-place (preserving PCB uniqueId)
+{
+  const snap2Block = structuredClone(suite.auditCases[0].snapshot);
+  // Split into 2 disjoint partition rectangles: block_1 (left: 40..320) and block_2 (right: 360..520)
+  snap2Block.rects = [
+    { topLeftX: 40, topLeftY: 600, width: 280, height: 240 },
+    { topLeftX: 360, topLeftY: 600, width: 160, height: 240 },
+  ];
+  const ir2 = snapshotToIr(snap2Block);
+  const lock2 = computeBlockDigests(ir2);
+  // Modify only C1 value inside block_1
+  const c1 = ir2.components.find((c) => c.designator === 'C1');
+  c1.value = '22uF';
+  const plan = compileIrPlan(ir2, snap2Block, lock2);
+  check(
+    'ir:compile-block-scoped-inplace-update',
+    plan.dirtyBlocks.length === 1 &&
+      plan.dirtyBlocks[0] === c1.blockId &&
+      plan.unchangedBlocks.length === 1 &&
+      plan.opsCounts.addParts === 0 &&
+      plan.opsCounts.updateParts >= 1 &&
+      plan.ops.updateParts.some((u) => u.designator === 'C1' && u.primitiveId === 'p4'),
+  );
+}
+
+// IR-14: Pre-compile SSOT drift guard blocks unsynced manual canvas edits unless --force-ir
+{
+  const snap = suite.auditCases[0].snapshot;
+  const ir = snapshotToIr(snap);
+  const staleLock = computeBlockDigests(ir);
+  const firstBlock = Object.keys(staleLock.blockDigests)[0];
+  staleLock.blockDigests[firstBlock] = 'deadbeef00000000';
+  let driftBlocked = false;
+  try {
+    compileIrPlan(ir, snap, staleLock, { forceIr: false });
+  } catch (e) {
+    driftBlocked = e.message.includes('ERR_CANVAS_DRIFT');
+  }
+  const forcedPlan = compileIrPlan(ir, snap, staleLock, { forceIr: true });
+  check('ir:compile-blocks-canvas-drift', driftBlocked && forcedPlan.dirtyBlocks.length === 0);
+}
+
+// IR-15: Empty-canvas greenfield compile generates 100% orthogonal wires, upright NetFlags, and NoConnects
+{
+  const { ir } = resolveDraftIr(makeSampleDraftIr(), MOCK_CATALOG);
+  const emptySnap = { proj: { uuid: 'proj-1' }, components: [], wires: [], rects: [], texts: [], pinGeoms: {} };
+  const plan = compileIrPlan(ir, emptySnap, null);
+  const allOrthogonal = plan.ops.addWires.every((w) => {
+    const [x1, y1, x2, y2] = w.line;
+    const nonZero = x1 !== x2 || y1 !== y2;
+    const ortho = x1 === x2 || y1 === y2;
+    return nonZero && ortho;
+  });
+  const allFlagsUpright = plan.ops.addNetFlags.every((nf) => (nf.rotation || 0) === 0);
+  // Ensure no two NetFlags of DIFFERENT nets ever share the same (x, y) coordinate (e.g. SOT-23-5 adjacent GND#2 and EN#3)
+  const flagCoordOwners = new Map();
+  let noCrossNetFlagCollision = true;
+  for (const nf of plan.ops.addNetFlags) {
+    const k = `${nf.x},${nf.y}`;
+    if (flagCoordOwners.has(k) && flagCoordOwners.get(k) !== nf.net) {
+      noCrossNetFlagCollision = false;
+    }
+    flagCoordOwners.set(k, nf.net);
+  }
+  check(
+    'ir:compile-new-board-orthogonal-wires',
+    plan.opsCounts.addParts === 3 &&
+      plan.opsCounts.addWires > 0 &&
+      plan.opsCounts.addNetFlags > 0 &&
+      plan.opsCounts.setNoConnects === 1 &&
+      allOrthogonal &&
+      allFlagsUpright &&
+      noCrossNetFlagCollision,
+  );
 }
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed (total ${passed + failed})`);
