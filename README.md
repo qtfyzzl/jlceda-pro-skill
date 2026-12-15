@@ -74,11 +74,47 @@
 
 ## 安装与使用
 
-### 1. 环境依赖
+### 1. AI 智能体一键安装指令（推荐 · 直接复制发给 AI）
+
+将下方整段指令直接复制发送给 **Antigravity、Claude Code、Codex、Cursor 或 OpenCode** 等支持 Agent Skills 的智能体，即可自动完成安装、目录校验、13 项离线回归自检与本机嘉立创 EDA 只读探测（代码块右上角可一键复制）：
+
+```text
+请帮我安装并自检 jlceda-pro（嘉立创EDA专业版 AI Skill），严格按以下步骤执行：
+
+1. 确定安装目标目录（确保 SKILL.md 直接位于该目录根部，禁止多套一层子目录）：
+   - Antigravity：~/.gemini/config/skills/jlceda-pro（Windows：%USERPROFILE%\.gemini\config\skills\jlceda-pro）
+   - Claude Code：~/.claude/skills/jlceda-pro（Windows：%USERPROFILE%\.claude\skills\jlceda-pro）
+   - Codex：~/.codex/skills/jlceda-pro（Windows：%USERPROFILE%\.codex\skills\jlceda-pro）
+   - 其他 Agent 或项目级安装：当前工作区 .agents/skills/jlceda-pro
+   （若无法确定当前宿主环境，请先向我确认目标路径。）
+
+2. 非破坏性下载与部署（本仓库零第三方 npm 依赖，无需执行 npm install）：
+   - 若目标目录已存在：若它是 https://github.com/qtfyzzl/jlceda-pro-skill.git 的干净克隆，执行 git pull --ff-only 更新；若含本地修改或为非 Git 目录，请先提示我确认或备份，严禁静默覆盖删除已有文件。
+   - 若本机有 git：执行 git clone https://github.com/qtfyzzl/jlceda-pro-skill.git "<目标目录>"
+   - 若本机无 git：从 https://github.com/qtfyzzl/jlceda-pro-skill/archive/refs/heads/main.zip 下载 ZIP 到系统临时目录并解压，将解压出的文件夹重命名为 jlceda-pro 放入对应 skills 目录，随后清理临时文件。
+   - 结构硬校验：确认 <目标目录>/SKILL.md、<目标目录>/references/、<目标目录>/scripts/sch-electrical-audit.mjs、<目标目录>/eval/run-eval.mjs 均直接存在。
+
+3. 离线回归门禁自检（必须全部通过）：
+   - 检查 node -v 确认 Node.js >= 18.0.0；
+   - 在 <目标目录> 下依次运行：
+     node --check scripts/sch-electrical-audit.mjs
+     node eval/run-eval.mjs
+   - 确认输出 "Summary: 13 passed, 0 failed" 且退出码为 0。
+
+4. 本机嘉立创EDA专业版只读探测（严禁关闭、重启或修改任何已打开的 EDA 窗口）：
+   - 探测本机安装的国内版 lceda-pro 或国际版 easyeda-pro 可执行文件（如 Windows 默认 "C:/Program Files/lceda-pro/lceda-pro.exe" 或 "C:/Program Files/easyeda-pro/easyeda-pro.exe"，以及 PATH / 注册表 / macOS / Linux 常见安装位置）。
+   - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（注意：不要传不存在的 `--version` 参数，版本号从 `doctor` 返回的 `value.bridgeVersion` 读取，要求 >= 4.1.70；在 Windows PowerShell 中调用 GUI 可执行文件必须接 `| Out-String` 才能捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
+
+5. 最后按清单向我汇报：
+   - Skill 实际安装路径与 13 项回归测试结果；
+   - 检测到的嘉立创EDA发行版（lceda-pro / easyeda-pro）、可执行文件路径、bridgeVersion 版本号，以及当前已连接的活跃工程会话标题（若客户端未启动请提示我打开）。
+```
+
+### 2. 环境依赖
 - **Node.js `v18+`**（零第三方依赖，直接运行审计脚本与回归测试）
 - **嘉立创 EDA 专业版 `v4.1.70+`**（实测 `v4.1.128+` 支持完整 `SCH_Source*` 与 CLI `invoke` 审计）
 
-### 2. 安装为 Agent Skill
+### 3. 手动安装为 Agent Skill
 - **方式 A（Git 克隆安装）**：
   - **Antigravity**：
     ```bash
@@ -93,7 +129,7 @@
 
 > 若配合官方 CLI 自动探测脚本使用，建议保留 `%USERPROFILE%\.claude\skills\easyeda-cli\scripts\detect-easyeda-cli.ps1`（Windows）。
 
-### 3. 运行只读电气审计、质量门禁与回归测试
+### 4. 运行只读电气审计、质量门禁与回归测试
 
 ```powershell
 # 1. 对当前打开的嘉立创 EDA 原理图执行 E01–E11 只读审计（输出百分制评分与 fix 建议）
@@ -109,7 +145,7 @@ node scripts/sch-electrical-audit.mjs --json
 npm test
 ```
 
-### 4. 离线模拟与电源定量核算（不依赖打开的 EDA 窗口）
+### 5. 离线模拟与电源定量核算（不依赖打开的 EDA 窗口）
 
 ```powershell
 # P-MOSFET 防反接热耗散与压降评估（含 25°C 与热态 Rds(on) 温升）
