@@ -19,6 +19,7 @@ import {
   solveOrientation,
   validateCircuitIr,
 } from '../scripts/ir-core.mjs';
+import { resolveDraftIr } from '../scripts/ir-resolve.mjs';
 import { snapshotToIr } from '../scripts/sch-to-ir.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -174,6 +175,176 @@ for (const c of suite.calcCases) {
   const s3 = guard.step([{ code: 'E05', severity: 'WARN', target: 'C3' }]);
   const s4 = guard.step([{ code: 'E05', severity: 'WARN', target: 'C4' }]);
   check('ir:critic-max3-cap', s1.allowContinue && s2.allowContinue && s3.allowContinue && !s4.allowContinue && s4.status === 'max_iterations_exceeded');
+}
+
+// --- Phase-2 Library & Symbol Geometry Resolver Tests ---
+
+const MOCK_CATALOG = {
+  U1: {
+    source: 'lcsc',
+    deviceUuid: 'dev-rt9013',
+    libraryUuid: 'lib-sys',
+    mpn: 'RT9013-33GB',
+    lcsc: 'C47773',
+    footprint: 'SOT-23-5',
+    footprintUuid: 'fp-sot23-5',
+    symbolUuid: 'sym-rt9013',
+    geom: {
+      bodyBBox: { minX: -25, minY: -30, maxX: 25, maxY: 30 },
+      fullBBox: { minX: -45, minY: -30, maxX: 45, maxY: 30 },
+      pins: [
+        { pinNumber: '1', pinName: 'VIN', x: -45, y: 20, side: 'left', length: 20 },
+        { pinNumber: '2', pinName: 'GND', x: -45, y: 0, side: 'left', length: 20 },
+        { pinNumber: '3', pinName: 'EN', x: -45, y: -20, side: 'left', length: 20 },
+        { pinNumber: '4', pinName: 'NC', x: 45, y: -10, side: 'right', length: 20 },
+        { pinNumber: '5', pinName: 'VOUT', x: 45, y: 10, side: 'right', length: 20 },
+        { pinNumber: '6', pinName: 'GND', x: 0, y: -30, side: 'bottom', length: 10 },
+      ],
+    },
+  },
+  D1: {
+    source: 'project',
+    deviceUuid: 'dev-tvs',
+    libraryUuid: 'project',
+    mpn: 'SMBJ16A',
+    lcsc: 'C12345',
+    footprint: 'DO-214AA',
+    footprintUuid: 'fp-smb',
+    symbolUuid: 'sym-tvs',
+    geom: {
+      bodyBBox: { minX: -15, minY: -10, maxX: 15, maxY: 10 },
+      fullBBox: { minX: -20, minY: -10, maxX: 20, maxY: 10 },
+      pins: [
+        { pinNumber: '1', pinName: 'A', x: -20, y: 0, side: 'left', length: 15 },
+        { pinNumber: '2', pinName: 'K', x: 20, y: 0, side: 'right', length: 15 },
+      ],
+    },
+  },
+  C1: {
+    source: 'lcsc',
+    deviceUuid: 'dev-c0603',
+    libraryUuid: 'lib-sys',
+    mpn: 'CL10B104KB8NNNC',
+    lcsc: 'C1591',
+    footprint: 'C0603',
+    footprintUuid: 'fp-c0603',
+    symbolUuid: 'sym-cap',
+    partClass: 'Basic Part',
+    geom: {
+      bodyBBox: { minX: -10, minY: -15, maxX: 10, maxY: 15 },
+      fullBBox: { minX: -10, minY: -20, maxX: 10, maxY: 20 },
+      pins: [
+        { pinNumber: '1', pinName: '1', x: 0, y: 20, side: 'top', length: 10 },
+        { pinNumber: '2', pinName: '2', x: 0, y: -20, side: 'bottom', length: 10 },
+      ],
+    },
+  },
+};
+
+function makeSampleDraftIr() {
+  return {
+    irVersion: '1.0',
+    stage: 'draft',
+    ssot: { primary: 'ir', driftPolicy: 'abort-unless-synced' },
+    meta: { projectName: 'DraftResolveTest', sheet: 'A4' },
+    pinGroups: { mergePowerPins: ['GND', 'PGND'], neverMergePins: ['NC', 'DNC'] },
+    criticPolicy: { maxIterations: 3, haltOnCycle: true },
+    blocks: [{ id: 'pwr', title: '3.3V LDO', role: 'ldo_linear', signalClass: 'general' }],
+    components: [
+      {
+        designator: 'U1',
+        blockId: 'pwr',
+        tier: 'T0',
+        role: 'regulator',
+        signalClass: 'general',
+        device: { mpn: 'RT9013-33GB' },
+        orient: { primary: { pin: 'VIN', side: 'left' } },
+      },
+      {
+        designator: 'D1',
+        blockId: 'pwr',
+        tier: 'T0',
+        role: 'protection_tvs',
+        signalClass: 'power_high_di_dt',
+        device: { mpn: 'SMBJ16A' },
+        orient: { primary: { pin: 'K', side: 'top' } },
+      },
+      {
+        designator: 'C1',
+        blockId: 'pwr',
+        value: '100nF',
+        tier: 'T0',
+        role: 'decoupling_local',
+        signalClass: 'general',
+        device: { query: '100nF 50V X7R 0603' },
+        placementHint: { near: 'U1.VIN', maxDistGrid: 30 },
+      },
+    ],
+    nets: [
+      { name: '+5V', pins: ['D1.K', 'U1.VIN', 'U1.EN', 'C1.1'] },
+      { name: '+3V3', pins: ['U1.VOUT'] },
+      { name: 'GND', pins: ['D1.A', 'U1.GND', 'C1.2'] },
+    ],
+    unconnectedPins: [],
+  };
+}
+
+// IR-8: Draft -> Canonical resolution upgrades single-keys, merges GND#2+#6, auto-registers NC#4, and rotates D1 90° CCW
+{
+  const { ir, warnings } = resolveDraftIr(makeSampleDraftIr(), MOCK_CATALOG);
+  const d1 = ir.components.find((c) => c.designator === 'D1');
+  const c1 = ir.components.find((c) => c.designator === 'C1');
+  const gndNet = ir.nets.find((n) => n.name === 'GND');
+  const kPlaced = d1.geometry.placedPins.find((p) => p.pinName === 'K');
+  check(
+    'ir:resolve-draft-to-canonical',
+    ir.stage === 'canonical' &&
+      warnings.length === 0 &&
+      d1.geometry.solvedRotation === 90 &&
+      kPlaced.dx === 0 &&
+      kPlaced.dy === 20 &&
+      kPlaced.side === 'top' &&
+      c1.placementHint.near === 'U1.VIN#1' &&
+      gndNet.pins.includes('U1.GND#2') &&
+      gndNet.pins.includes('U1.GND#6') &&
+      ir.unconnectedPins.includes('U1.NC#4'),
+  );
+}
+
+// IR-9: Resolver rejects bare symbols without footprint
+{
+  const badCat = structuredClone(MOCK_CATALOG);
+  delete badCat.U1.footprint;
+  delete badCat.U1.footprintUuid;
+  let caught = false;
+  try {
+    resolveDraftIr(makeSampleDraftIr(), badCat);
+  } catch (e) {
+    caught = e.message.includes('ERR_BARE_SYMBOL_NO_FOOTPRINT');
+  }
+  check('ir:resolve-rejects-bare-symbol', caught);
+}
+
+// IR-10: Resolver rejects ambiguous multi-channel pins in draft net
+{
+  const draft = makeSampleDraftIr();
+  const cat = structuredClone(MOCK_CATALOG);
+  cat.U1.geom.pins.push({ pinNumber: '7', pinName: 'VOUT', x: 45, y: 20, side: 'right', length: 20 });
+  let caught = false;
+  try {
+    resolveDraftIr(draft, cat);
+  } catch (e) {
+    caught = e.message.includes('ERR_AMBIGUOUS_PIN');
+  }
+  check('ir:resolve-rejects-ambiguous-draft-net', caught);
+}
+
+// IR-11: Resolver warns when non-NC pin (e.g. EN#3) is left undeclared
+{
+  const draft = makeSampleDraftIr();
+  draft.nets[0].pins = ['D1.K', 'U1.VIN', 'C1.1']; // drop U1.EN
+  const { warnings } = resolveDraftIr(draft, MOCK_CATALOG);
+  check('ir:resolve-warns-undeclared-open-pin', warnings.some((w) => w.includes('WARN_UNDECLARED_OPEN_PINS') && w.includes('U1.EN#3')));
 }
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed (total ${passed + failed})`);

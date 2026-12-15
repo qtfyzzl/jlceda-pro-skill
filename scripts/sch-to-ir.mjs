@@ -452,7 +452,7 @@ function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   let snapshot;
   if (opts.snapshot) {
-    snapshot = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8'));
+    snapshot = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8').replace(/^\uFEFF/, ''));
   } else {
     const cliPath = findCliExecutable(opts.cli);
     const sessRes = runCli(cliPath, ['session', 'list']);

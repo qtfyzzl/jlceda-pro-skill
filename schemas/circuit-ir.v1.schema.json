@@ -96,8 +96,25 @@
             "properties": {
               "mpn": { "type": "string" },
               "lcsc": { "type": "string" },
+              "query": { "type": "string" },
               "footprint": { "type": "string" },
-              "deviceUuid": { "type": "string" }
+              "deviceUuid": { "type": "string" },
+              "libraryUuid": { "type": "string" },
+              "symbolUuid": { "type": "string" },
+              "footprintUuid": { "type": "string" },
+              "partClass": { "type": "string" },
+              "source": { "enum": ["project", "lcsc", "personal", "offline"] }
+            }
+          },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "bodyBBox": { "type": "object" },
+              "fullBBox": { "type": "object" },
+              "solvedRotation": { "enum": [0, 90, 180, 270] },
+              "solvedMirror": { "type": "boolean" },
+              "rot0Pins": { "type": "array" },
+              "placedPins": { "type": "array" }
             }
           },
           "orient": {

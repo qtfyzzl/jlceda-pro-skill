@@ -173,6 +173,43 @@ export function recoverRot0Side(currentSide, rotationDeg, mirror = false) {
   return base;
 }
 
+/**
+ * Rotate a local (dx, dy) offset in Y-up schematic coordinates (90° CCW steps, optional X-mirror first).
+ */
+export function rotateOffsetCCW(dx, dy, rotationDeg, mirror = false) {
+  const mx = mirror ? -dx : dx;
+  const my = dy;
+  const normRot = (((Math.round(rotationDeg / 90) * 90) % 360) + 360) % 360;
+  switch (normRot) {
+    case 0:
+      return { dx: mx, dy: my };
+    case 90:
+      return { dx: -my, dy: mx };
+    case 180:
+      return { dx: -mx, dy: -my };
+    case 270:
+      return { dx: my, dy: -mx };
+    default:
+      throw new Error(`ERR_ROTATION_STEP: rotation must be multiple of 90 (got ${rotationDeg})`);
+  }
+}
+
+export function rotateBBoxCCW(bbox, rotationDeg, mirror = false) {
+  if (!bbox) return null;
+  const corners = [
+    rotateOffsetCCW(bbox.minX, bbox.minY, rotationDeg, mirror),
+    rotateOffsetCCW(bbox.minX, bbox.maxY, rotationDeg, mirror),
+    rotateOffsetCCW(bbox.maxX, bbox.minY, rotationDeg, mirror),
+    rotateOffsetCCW(bbox.maxX, bbox.maxY, rotationDeg, mirror),
+  ];
+  return {
+    minX: Math.min(...corners.map((c) => c.dx)),
+    minY: Math.min(...corners.map((c) => c.dy)),
+    maxX: Math.max(...corners.map((c) => c.dx)),
+    maxY: Math.max(...corners.map((c) => c.dy)),
+  };
+}
+
 function findPinSide0(localRef, rot0Pins) {
   const p = parsePinRef(localRef, true);
   const hit = p.isCanonical
@@ -458,7 +495,7 @@ function main() {
   if (cmd === 'validate') {
     const file = args[1];
     if (!file) throw new Error(`Usage: node scripts/ir-core.mjs validate <file.ir.json>`);
-    const ir = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const ir = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     const res = validateCircuitIr(ir);
     const digests = res.ok ? computeBlockDigests(ir) : null;
     console.log(JSON.stringify({ ...res, ...(digests ? { digests } : {}) }, null, 2));

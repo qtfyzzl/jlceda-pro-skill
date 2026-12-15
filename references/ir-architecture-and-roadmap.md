@@ -51,20 +51,23 @@
 | 阶段 | 状态 | 核心交付物 | 工程目标与风险边界 |
 | :--- | :---: | :--- | :--- |
 | **Phase 1：契约、核心引擎与只读反向提取** | **已落地** | [schemas/circuit-ir.v1.schema.json](../schemas/circuit-ir.v1.schema.json)<br>[scripts/ir-core.mjs](../scripts/ir-core.mjs)<br>[scripts/sch-to-ir.mjs](../scripts/sch-to-ir.mjs) | 钉死双键消歧、`orient` 旋转角反解、Schema 校验、块级漂移指纹与 Critic 熔断器；支持**纯只读**将任意已打开的嘉立创原理图一键导出为标准 IR v1 + Lock 基线（零改图风险）。 |
-| **Phase 2：库器件几何解析器** | 规划中 | `scripts/ir-resolve.mjs` | 输入草稿态 `circuit.ir.json`，自动检索工程库/立创系统库，补齐真实 `deviceUuid`、`rot=0` 引脚方位表与 `bodyBBox`，将草稿单键升级为精确 `NAME#NUM` 双键。 |
+| **Phase 2：库器件与符号几何解析器** | **已落地** | [scripts/ir-resolve.mjs](../scripts/ir-resolve.mjs) | 输入草稿态 `circuit.draft.ir.json`，**优先复用 `"project"` 工程库**（防更新弹窗），再走 `batchSearchDevices` 检索立创系统库（优选 `Basic Part`、拒绝无封装裸符号），调用 `LIB_Symbol.getGeometry` 纯只读读取 `rot=0` `bodyBBox` 与引脚表，自动求解 `solvedRotation` 并升级为 `canonical` 双键 IR。 |
 | **Phase 3：块级增量正向编译器与 NGSpice 联动** | 规划中 | `scripts/ir-apply-sch.mjs` | 校验 `ir.lock.json` 无画布漂移后，支持 `--dry-run` 预检、器件原地无损 `modify` + 脏块 `30` 单位短引线/局部正交线重绘，并自动串接 `sch-electrical-audit.mjs` 门禁验收。 |
 
 ---
 
-## 三、Phase 1 工具快速使用
+## 三、Phase 1 & Phase 2 工具快速使用
 
 ```powershell
-# 1. 从当前打开的嘉立创 EDA 原理图只读反向导出标准 IR v1 与漂移锁文件（零修改画布）
+# 1. [Phase 2] 将草稿态 IR 解析升级为 Canonical 双键 IR（自动查工程库/立创库、读符号 bbox、反解旋转角，零修改画布）
+node scripts/ir-resolve.mjs --in circuit.draft.ir.json --out project.ir.json
+
+# 2. [Phase 1] 从当前打开的嘉立创 EDA 原理图只读反向导出标准 IR v1 与漂移锁文件
 node scripts/sch-to-ir.mjs --out project.ir.json --lock project.ir.lock.json
 
-# 2. 离线校验任意 Circuit IR v1 文件合法性（双键完整性、模块引用、引脚冲突）
+# 3. 离线校验任意 Circuit IR v1 文件合法性（双键完整性、模块引用、引脚冲突）
 node scripts/ir-core.mjs validate project.ir.json
 
-# 3. 离线测试语义朝向反解器
+# 4. 离线测试语义朝向反解器
 node scripts/ir-core.mjs solve-orient --pin "K#1" --target-side top --rot0-side left
 ```

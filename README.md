@@ -41,7 +41,7 @@
    - 零修改读取当前打开原理图，输出 **`[E01]–[E11]`** 诊断报告、**百分制量化评分（`0–100`）** 与 **每条告警自带可执行 `fix:` 修复建议**；
    - 支持 `--strict`（零容忍 WARN）、`--min-score <N>`（分数门禁）、`--json` 与 `--snapshot <file.json>` 离线模式；
    - 内置 7 种离线模拟/电源定量计算器（`pmos-loss` / `ldo` / `buck` / `divider` / `i2c` / `lc-damping` / `crystal`）。
-5. **声明式中间表示层（Circuit IR v1 · Phase 1）与抗版本演进设计**：落地双键引脚（`NAME#NUM` + `pinGroups`）、语义朝向意图反解（`orient` → 旋转角）、IR 唯一事实源（`sch-to-ir` 只读导出 + 块级漂移锁 `ir.lock.json`）与 Critic `≤3` 轮防震荡熔断器，配套 **20 项离线回归评测**（[eval/run-eval.mjs](eval/run-eval.mjs)）。
+5. **声明式中间表示层（Circuit IR v1 · Phase 1 & 2）与抗版本演进设计**：落地双键引脚（`NAME#NUM` + `pinGroups`）、语义朝向意图反解（`orient` → 旋转角）、**库器件与符号几何只读解析器（`ir-resolve`：优先工程库 + 批量立创库选型优选基础库 + `LIB_Symbol.getGeometry` 零改图读取 `bodyBBox`）**、IR 唯一事实源（`sch-to-ir` + 块级漂移锁 `ir.lock.json`）与 Critic `≤3` 轮防震荡熔断器，配套 **24 项离线回归评测**（[eval/run-eval.mjs](eval/run-eval.mjs)）。
 
 ---
 
@@ -70,7 +70,7 @@
 | [references/lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md) | 官方 CLI 与 `.eprj3`/`Source API` 调理规范：PowerShell 输出捕获、渐进式文档发现、等待屏障与回退策略 |
 | [references/ir-architecture-and-roadmap.md](references/ir-architecture-and-roadmap.md) | 声明式 Circuit IR v1 六大架构契约（双键引脚、朝向反解、混合块级 Diff、SSOT 漂移门禁、Critic 熔断）与三阶段路线图 |
 | [schemas/circuit-ir.v1.schema.json](schemas/circuit-ir.v1.schema.json) | Circuit IR v1 形式化 JSON Schema 定义 |
-| [scripts/ir-core.mjs](scripts/ir-core.mjs) / [scripts/sch-to-ir.mjs](scripts/sch-to-ir.mjs) | IR 核心校验/朝向反解/防震荡引擎，以及从实时打开的原理图只读导出 IR v1 与 `ir.lock.json` 的反向提取器 |
+| [scripts/ir-core.mjs](scripts/ir-core.mjs) / [scripts/ir-resolve.mjs](scripts/ir-resolve.mjs) / [scripts/sch-to-ir.mjs](scripts/sch-to-ir.mjs) | IR 核心校验/朝向反解引擎、草稿 IR 库几何解析器（`draft -> canonical`），以及画布只读反向提取器（`sch2ir`） |
 | [scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) | 零修改只读电气与电源策略审计脚本（`[E01–E11]`、百分制门禁、`fix:` 建议）及 7 项离线计算器（`calc`） |
 | [eval/cases.json](eval/cases.json) / [eval/run-eval.mjs](eval/run-eval.mjs) | 离线回归评测集与一键验证脚本（`npm test`） |
 
@@ -144,10 +144,13 @@ node scripts/sch-electrical-audit.mjs --strict --min-score 90
 # 3. 输出 JSON 报告（适合 CI 或 Agent 程序化消费）
 node scripts/sch-electrical-audit.mjs --json
 
-# 4. 从当前打开的原理图只读导出标准 Circuit IR v1 与块级漂移锁（Phase 1 SSOT 基线）
+# 4. 将草稿态 IR 解析为 Canonical 双键 IR（自动查库绑定封装、读符号 bbox 并反解旋转角）
+node scripts/ir-resolve.mjs --in circuit.draft.ir.json --out project.ir.json
+
+# 5. 从当前打开的原理图只读导出标准 Circuit IR v1 与块级漂移锁（SSOT 基线）
 node scripts/sch-to-ir.mjs --out project.ir.json --lock project.ir.lock.json
 
-# 5. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器 + 7 项 IR 核心契约）
+# 6. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器 + 11 项 IR 核心与解析契约）
 npm test
 ```
 
