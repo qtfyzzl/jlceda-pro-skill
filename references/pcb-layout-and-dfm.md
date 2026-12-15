@@ -1,0 +1,53 @@
+# 嘉立创EDA专业版 PCB 画板规范与复核清单（AI 工程基准）
+
+融合开源硬件 Agent Skill（`easyeda-agent`、`pcb-layout-skill`、`kicad-skills`、`daishuge/pcb-skill`）与电源/信号校核（`gemcad-spice-power`）沉淀为可直接在 `jlc-eda-mcp` 执行的 PCB 规范。
+
+## 1. 原理图转 PCB 与前期计算门禁
+
+在执行 `pcb_Document.importChanges()` 之前，必须先过数值与连通门禁（**禁止靠心算凑线宽或位置**）：
+
+1. **原理图拓扑与电气前置审计（因 `sch_Drc.check` 仅返 `boolean`）**：
+   - 详尽模拟/电源规则与电源策略见 [analog-electrical-rules.md](analog-electrical-rules.md) 及 [power-architecture-and-bom-strategy.md](power-architecture-and-bom-strategy.md)，转 PCB 前先运行只读脚本 [sch-electrical-audit.mjs](../scripts/sch-electrical-audit.mjs) 确认 `ERROR == 0`（无悬空脚、无未绑定 `Footprint`、无单向 TVS/电解反接、无双稳压源同轨冲突）。
+2. **模拟/电源与总线数值校核**：
+   - **开关电源（Buck/Boost）**：按目标输入/输出算占空比与导通窗口；电感纹波按 `25–40%` 选取且满足 $I_{sat} \ge 1.25 \cdot I_{peak}$、$I_{dc} \ge 1.15 \cdot I_{rms}$；MLCC 去耦电容必须计入**直流偏压降额**（X5R/X7R 在额定耐压下有效容值常跌至标称的 **30–60%**）；输入电容承受 RMS 纹波电流 $I_{Cin,rms} = I_{out}\sqrt{D(1-D)}$。
+   - **LDO 热裕量**：核算 $P_{diss} = (V_{in,max} - V_{out}) I_{out,max}$ 与结温 $T_J = T_A + P_{diss} R_{\theta JA}$。
+   - **I2C 上拉校准**：$t_r \approx 0.8473 \, R_p C_{bus}$（对照 100 kHz `1000 ns` / 400 kHz `300 ns`），且满足 $R_p \ge (V_{DD} - V_{OL,max}) / I_{OL,min}$、无跨电压域倒灌与 7-bit 地址冲突。
+   - **外露端口**：USB-C、供电输入与外露 I/O 具备 TVS/ESD 保护（$V_{RWM} > V_{rail,max}$，钳位电压低于被保护引脚极限耐压）。
+
+## 2. P0–P7 固定布局优先级
+
+严格按优先级固定器件坐标（`pcb_*` 画布单位 **`mil`**，`1 mm ≈ 39.3701 mil`）：
+
+- **P0 机械与对外接口**：板框（层 `11` `BOARD_OUTLINE`）、定位孔、USB-C/排针/开关/大电流端子（统一朝向板边向外）。
+- **P1 射频天线净空**：Wi-Fi/BLE 模组（如 ESP32-S3）天线端须伸出板边或在其下方/周围用 `pcb_PrimitiveRegion.create` 设置全层**禁布/禁铺铜区**（Cutout / Keepout）。
+- **P2 功率转换关键环路**：DC-DC 芯片（如 TPS54331）、功率电感、续流二极管、自举与输入输出电容紧凑围成最小面积闭环，SW 开关节点铺小面积宽铜皮减少辐射。
+- **P3 紧邻退耦与晶振**：每个 IC 供电脚就近贴放 `100 nF` 去耦电容（$\le 2\text{ mm}$ ≈ `80 mil`，小容值更靠近引脚，大容值在外侧），电容 GND 端就近打地过孔直连参考地平面；`COMP` 补偿、晶振负载与精密模拟滤波器须采用 `C0G/NP0` 电容，晶振贴近 MCU 并做局部包地。
+- **P4 功能分区隔离与完整地平面**：反对盲目把地平面大刀割裂导致高频回流绕远；采用“空间功能分区 + 完整参考地平面”，让大电流（舵机/DC-DC 开关回路）与微弱模拟/传感器区在几何上各自就近回流互不交叉；电流采样分流器必须从焊盘内侧走开尔文四线差分，LC/磁珠滤波须按 Middlebrook 阻尼准则防谐振尖峰且磁珠额定电流 $\ge 2\times I_{DC}$。
+- **P5 安装与可达性（`layout-lint`）**：核对器件外框（Courtyard）无重叠，大焊盘（接插件、电源焊盘）周边留足焊接/散热操作空间。
+
+## 3. 布线、Net Class 分级与铜皮策略
+
+1. **禁止全板单一细线宽**：
+   - 使用 `pcb_Drc.createNetClass` 与 `pcb_Drc.addNetToNetClass` 对网络分类。
+   - 普通信号 / I2C / UART：`6–10 mil`（常用 `8–10 mil`）；`3V3` / 分支电源：`15–25 mil` 或铺铜；大电流舵机 / `VIN` 主母线按温升载流加宽走线或直接用多边形铜皮（Pour / Region）连接，换层必须并联**多颗过孔**分流。
+2. **回流路径与换层约束**：
+   - 保持参考地平面完整，高速/时钟/USB 差分线（`pcb_Drc.createDifferentialPair`）严禁跨过电源/地平面分割缝隙。
+   - 高频/高速信号换层时，在信号过孔旁紧邻放置**回流地过孔（Stitching Via）**。
+   - 走线采用 45° 折线或圆弧过渡，禁止 90° 锐角或楼梯状锯齿走线。
+3. **2 层板 vs 4 层板铺铜策略分离**：
+   - **2 层板**：主要采用顶层/底层大面积 GND 铺铜（`pcb_PrimitivePour.create` + `rebuildCopperRegions`），密集补打上下层缝合地孔，避免被横穿走线切成细长铜皮瓶颈（Plane Neck）或孤岛。
+   - **4 层板**：用 `pcb_Layer.setTheNumberOfCopperLayers` 与物理层叠配置，严格保留完整内电地层（避免在内电地层穿插大量信号线）。
+
+## 4. `jlc-eda-mcp` PCB 高频接口与签核门禁
+
+- **常用接口链**：
+  - 导图：`pcb_Document.importChanges`
+  - 规则：`pcb_Drc.createNetClass` / `addNetToNetClass` / `overwriteNetRules` / `check`
+  - 图元：`pcb_PrimitiveComponent.getAll` / `modify`、`pcb_PrimitiveLine.create`、`pcb_PrimitiveVia.create`、`pcb_PrimitivePour.create` / `rebuildCopperRegions`、`pcb_PrimitiveRegion.create`
+  - 自动布线联动：`pcb_ManufactureData.getDsnFile` → FreeRouting → `pcb_Document.importAutoRouteSesFile`
+  - 导出：`pcb_ManufactureData.getGerberFile` / `getBomFile` / `getPickAndPlaceFile` / `get3DFile`（配合 `gemcad_viewer_open` 或 `gemcad_check_step` 查看 3D 装配与结构）
+- **布线后“超越普通 DRC”四项必查**：
+  1. **电源细线排查**：逐条核查电源网络 `pcb_Net.getAllPrimitivesByNet`，确认无局部被误拉成 `6–10 mil` 细线或单颗小过孔卡脖子；
+  2. **菊花链地排查**：大电流与传感器地是否靠整面地铜皮回流而非串联细地线；
+  3. **噪声耦合排查**：`FB` 反馈线、晶振、I2C 是否远离电感底下与 `SW` 高压摆率开关节点；
+  4. **制造导出复核**：运行 `pcb_Drc.check` 并检查丝印不压焊盘、板边工艺留白、以及最终打包输出的 Gerber / BOM / 坐标文件是否完整一致。
