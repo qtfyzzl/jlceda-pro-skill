@@ -10,7 +10,7 @@ license: MIT
 compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client (built-in CLI requires CLI-capable client release such as v4.1.70+)
 metadata:
   author: qtfyzzl
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # 嘉立创EDA专业版（JLCEDA Pro）AI 工程与操作规范
@@ -18,6 +18,7 @@ metadata:
 支持 **官方内置 CLI 主通道（`lceda-pro` / `easyeda-pro`）** 与 **`jlc-eda-mcp` 网关兼容通道**。动手前按当前任务阶段按需读取子规范（渐进式加载，勿一次性全读）：
 
 - **官方 CLI / `.eprj3` / `Source API` 规范**：调用 CLI、`doc api`、`Source API` 与异步等待屏障前，必读 [lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md)。
+- **声明式电路中间表示层（Circuit IR v1 架构契约）**：使用或扩展双键引脚 IR、语义朝向反解、块级增量编译、`sch-to-ir` 单一事实源回写与 Critic 防震荡机制前，必读 [ir-architecture-and-roadmap.md](references/ir-architecture-and-roadmap.md)。
 - **电源架构与 T0/T1/T2 器件必要性策略**：规划供电树、评估保护/滤波器件去留与收敛 BOM 前，必读 [power-architecture-and-bom-strategy.md](references/power-architecture-and-bom-strategy.md)。
 - **模拟电路与电源完整性规则**：核算 LDO/Buck 降额、ESR、MLCC 偏压、Op-Amp/ADC、I2C 或运行 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) 时，必读 [analog-electrical-rules.md](references/analog-electrical-rules.md)。
 - **原理图排版美学规范**：排布图幅、标题栏避让、分区框与短引线前，必读 [schematic-layout-style.md](references/schematic-layout-style.md)。

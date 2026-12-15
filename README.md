@@ -41,7 +41,7 @@
    - 零修改读取当前打开原理图，输出 **`[E01]–[E11]`** 诊断报告、**百分制量化评分（`0–100`）** 与 **每条告警自带可执行 `fix:` 修复建议**；
    - 支持 `--strict`（零容忍 WARN）、`--min-score <N>`（分数门禁）、`--json` 与 `--snapshot <file.json>` 离线模式；
    - 内置 7 种离线模拟/电源定量计算器（`pmos-loss` / `ldo` / `buck` / `divider` / `i2c` / `lc-damping` / `crystal`）。
-5. **离线回归评测集与抗版本演进设计（[eval/run-eval.mjs](eval/run-eval.mjs)）**：内置 6 套典型电路快照与 7 项计算器断言；采用**「本机运行时 `doc api` 最高权威 + 电子工程物理不变量 + 防御性调用习惯」**三级解耦架构，防止客户端升级导致旧版经验误导。
+5. **声明式中间表示层（Circuit IR v1 · Phase 1）与抗版本演进设计**：落地双键引脚（`NAME#NUM` + `pinGroups`）、语义朝向意图反解（`orient` → 旋转角）、IR 唯一事实源（`sch-to-ir` 只读导出 + 块级漂移锁 `ir.lock.json`）与 Critic `≤3` 轮防震荡熔断器，配套 **20 项离线回归评测**（[eval/run-eval.mjs](eval/run-eval.mjs)）。
 
 ---
 
@@ -68,6 +68,9 @@
 | [references/schematic-layout-style.md](references/schematic-layout-style.md) | 原理图排版美学与网格规范：A3/A4 图幅、右下角标题栏禁区、三行齐平分区、短出线与三级文本落位 |
 | [references/pcb-layout-and-dfm.md](references/pcb-layout-and-dfm.md) | PCB 布局布线与 DFM 复核清单：转 PCB 门禁、P0–P7 优先级、Net Class、2/4 层铺铜与制造导出核查 |
 | [references/lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md) | 官方 CLI 与 `.eprj3`/`Source API` 调理规范：PowerShell 输出捕获、渐进式文档发现、等待屏障与回退策略 |
+| [references/ir-architecture-and-roadmap.md](references/ir-architecture-and-roadmap.md) | 声明式 Circuit IR v1 六大架构契约（双键引脚、朝向反解、混合块级 Diff、SSOT 漂移门禁、Critic 熔断）与三阶段路线图 |
+| [schemas/circuit-ir.v1.schema.json](schemas/circuit-ir.v1.schema.json) | Circuit IR v1 形式化 JSON Schema 定义 |
+| [scripts/ir-core.mjs](scripts/ir-core.mjs) / [scripts/sch-to-ir.mjs](scripts/sch-to-ir.mjs) | IR 核心校验/朝向反解/防震荡引擎，以及从实时打开的原理图只读导出 IR v1 与 `ir.lock.json` 的反向提取器 |
 | [scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) | 零修改只读电气与电源策略审计脚本（`[E01–E11]`、百分制门禁、`fix:` 建议）及 7 项离线计算器（`calc`） |
 | [eval/cases.json](eval/cases.json) / [eval/run-eval.mjs](eval/run-eval.mjs) | 离线回归评测集与一键验证脚本（`npm test`） |
 
@@ -93,21 +96,20 @@
    - 若目标目录已存在：若它是 https://github.com/qtfyzzl/jlceda-pro-skill.git 的干净克隆，执行 git pull --ff-only 更新；若含本地修改或为非 Git 目录，请先提示我确认或备份，严禁静默覆盖删除已有文件。
    - 若本机有 git：执行 git clone https://github.com/qtfyzzl/jlceda-pro-skill.git "<目标目录>"
    - 若本机无 git：从 https://github.com/qtfyzzl/jlceda-pro-skill/archive/refs/heads/main.zip 下载 ZIP 到系统临时目录并解压，将解压出的文件夹重命名为 jlceda-pro 放入对应 skills 目录，随后清理临时文件。
-   - 结构硬校验：确认 <目标目录>/SKILL.md、<目标目录>/references/、<目标目录>/scripts/sch-electrical-audit.mjs、<目标目录>/eval/run-eval.mjs 均直接存在。
+     - 结构硬校验：确认 <目标目录>/SKILL.md、<目标目录>/references/、<目标目录>/schemas/、<目标目录>/scripts/sch-electrical-audit.mjs、<目标目录>/eval/run-eval.mjs 均直接存在。
 
 3. 离线回归门禁自检（必须全部通过）：
    - 检查 node -v 确认 Node.js >= 18.0.0；
    - 在 <目标目录> 下依次运行：
-     node --check scripts/sch-electrical-audit.mjs
-     node eval/run-eval.mjs
-   - 确认输出 "Summary: 13 passed, 0 failed" 且退出码为 0。
+     npm test
+   - 确认输出 "0 failed"（全部回归测试 PASS）且退出码为 0。
 
 4. 本机嘉立创EDA专业版只读探测（严禁关闭、重启或修改任何已打开的 EDA 窗口）：
    - 探测本机安装的国内版 lceda-pro 或国际版 easyeda-pro 可执行文件（如 Windows 默认 "C:/Program Files/lceda-pro/lceda-pro.exe" 或 "C:/Program Files/easyeda-pro/easyeda-pro.exe"，以及 PATH / 注册表 / macOS / Linux 常见安装位置）。
    - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（注意：优先从 `doctor` 返回的 `value.bridgeVersion` 读取版本号，命令行参数以当前客户端 `--help` 为准；在 Windows PowerShell 中调用 GUI 可执行文件须接 `| Out-String` 捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
 
 5. 最后按清单向我汇报：
-   - Skill 实际安装路径与 13 项回归测试结果；
+   - Skill 实际安装路径与离线回归测试结果；
    - 检测到的嘉立创EDA发行版（lceda-pro / easyeda-pro）、可执行文件路径、bridgeVersion 版本号，以及当前已连接的活跃工程会话标题（若客户端未启动请提示我打开）。
 ```
 
@@ -142,7 +144,10 @@ node scripts/sch-electrical-audit.mjs --strict --min-score 90
 # 3. 输出 JSON 报告（适合 CI 或 Agent 程序化消费）
 node scripts/sch-electrical-audit.mjs --json
 
-# 4. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器）
+# 4. 从当前打开的原理图只读导出标准 Circuit IR v1 与块级漂移锁（Phase 1 SSOT 基线）
+node scripts/sch-to-ir.mjs --out project.ir.json --lock project.ir.lock.json
+
+# 5. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器 + 7 项 IR 核心契约）
 npm test
 ```
 

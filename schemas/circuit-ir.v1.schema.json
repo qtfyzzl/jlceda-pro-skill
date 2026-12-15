@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/qtfyzzl/jlceda-pro-skill/schemas/circuit-ir.v1.schema.json",
+  "title": "JLCEDA Pro Declarative Circuit IR v1",
+  "type": "object",
+  "required": ["irVersion", "stage", "ssot", "meta", "pinGroups", "criticPolicy", "blocks", "components", "nets"],
+  "properties": {
+    "irVersion": { "const": "1.0" },
+    "stage": { "enum": ["draft", "canonical"] },
+    "ssot": {
+      "type": "object",
+      "required": ["primary", "driftPolicy"],
+      "properties": {
+        "primary": { "const": "ir" },
+        "driftPolicy": { "enum": ["abort-unless-synced", "warn-only"] }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["projectName", "sheet"],
+      "properties": {
+        "projectName": { "type": "string", "minLength": 1 },
+        "schematicName": { "type": "string" },
+        "pageName": { "type": "string" },
+        "sheet": { "enum": ["A3", "A4", "custom"] }
+      }
+    },
+    "pinGroups": {
+      "type": "object",
+      "required": ["mergePowerPins", "neverMergePins"],
+      "properties": {
+        "mergePowerPins": { "type": "array", "items": { "type": "string" } },
+        "neverMergePins": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "criticPolicy": {
+      "type": "object",
+      "required": ["maxIterations", "haltOnCycle"],
+      "properties": {
+        "maxIterations": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "haltOnCycle": { "type": "boolean" }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "role", "signalClass"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+          "title": { "type": "string" },
+          "role": {
+            "enum": [
+              "power_input",
+              "buck_switching",
+              "ldo_linear",
+              "mcu_core",
+              "analog_afe",
+              "sensor_bus",
+              "actuator_drive",
+              "io_interface",
+              "general"
+            ]
+          },
+          "signalClass": {
+            "enum": ["power_high_di_dt", "switching_node", "analog_sensitive", "clock_rf", "digital_bus", "general"]
+          },
+          "bbox": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "layoutIntent": { "type": "string" }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["designator", "blockId", "tier", "role", "signalClass", "device"],
+        "properties": {
+          "designator": { "type": "string", "pattern": "^[A-Z]+[0-9]+$" },
+          "blockId": { "type": "string" },
+          "value": { "type": "string" },
+          "tier": { "enum": ["T0", "T1", "T2"] },
+          "dnp": { "type": "boolean" },
+          "role": { "type": "string" },
+          "signalClass": {
+            "enum": ["power_high_di_dt", "switching_node", "analog_sensitive", "clock_rf", "digital_bus", "general"]
+          },
+          "device": {
+            "type": "object",
+            "properties": {
+              "mpn": { "type": "string" },
+              "lcsc": { "type": "string" },
+              "footprint": { "type": "string" },
+              "deviceUuid": { "type": "string" }
+            }
+          },
+          "orient": {
+            "type": "object",
+            "required": ["primary"],
+            "properties": {
+              "primary": {
+                "type": "object",
+                "required": ["pin", "side"],
+                "properties": {
+                  "pin": { "type": "string" },
+                  "side": { "enum": ["left", "right", "top", "bottom"] }
+                }
+              },
+              "secondary": {
+                "type": "object",
+                "required": ["pin", "side"],
+                "properties": {
+                  "pin": { "type": "string" },
+                  "side": { "enum": ["left", "right", "top", "bottom"] }
+                }
+              },
+              "allowMirror": { "type": "boolean" }
+            }
+          },
+          "placementHint": {
+            "type": "object",
+            "properties": {
+              "near": { "type": "string" },
+              "maxDistGrid": { "type": "number" },
+              "note": { "type": "string" }
+            }
+          },
+          "pos": {
+            "type": "object",
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "nets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "pins"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "class": {
+            "enum": ["power", "ground", "switching", "clock_rf", "analog_sensitive", "digital_bus", "signal"]
+          },
+          "wireStyle": { "enum": ["stub30", "direct", "auto"] },
+          "pins": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "unconnectedPins": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -24,7 +24,7 @@ jobs:
       - name: Build jlceda-pro-skill.zip
         run: |
           mkdir -p dist/jlceda-pro
-          cp -r SKILL.md README.md LICENSE package.json references scripts eval dist/jlceda-pro/
+          cp -r SKILL.md README.md LICENSE package.json references schemas scripts eval dist/jlceda-pro/
           (cd dist && zip -r ../jlceda-pro-skill.zip jlceda-pro)
           ls -lh jlceda-pro-skill.zip
 
