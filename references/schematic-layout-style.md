@@ -31,7 +31,7 @@
 ### 模式 B：全图共边分隔线（参考 `STM32F103` / `hexapod` 工程）
 - 使用 `sch_PrimitivePolygon` 从外边框向对面边框拉出横/纵直线切分功能格，做到全页无重叠矩形边线、无间隙浪费。
 
-> **坐标符号提醒**：`sch_PrimitiveRectangle.getAll()` 与 `sch_PrimitivePolygon.getAll()` 返回的 `Y` 坐标带负号（`topLeftY: -1130` 实际在画布 `+1130`），创建时传正数，脚本审计时按 `Y_top = -topLeftY`、`Y_bottom = Y_top - height` 还原。
+> **坐标读取提示**：`v4.1+` 中 `sch_PrimitiveRectangle.getAll()` 的 `topLeftY` 为正常正坐标（`Y_bottom = topLeftY - height`）；若需兼容早期旧存档的负号序列化，统一取 `Y_top = Math.abs(topLeftY)` 即可。
 
 ---
 
