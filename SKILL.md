@@ -1,27 +1,41 @@
 ---
 name: jlceda-pro
 description: >-
-  Guides AI agents in operating JLCEDA Pro / EasyEDA Pro (嘉立创EDA专业版 v4.1.70+)
-  via the official built-in CLI (lceda-pro / easyeda-pro with Source APIs &
-  .eprj3) or the jlc-eda-mcp bridge server. Use whenever designing, reading,
-  creating, auditing, tidying, or exporting JLCEDA schematics, symbols,
-  footprints, PCBs, or library devices.
+  Guides AI agents in operating JLCEDA Pro / EasyEDA Pro (嘉立创EDA专业版) via
+  the official built-in CLI (lceda-pro / easyeda-pro with Source APIs & .eprj3)
+  or the jlc-eda-mcp bridge server. Use whenever designing, reading, creating,
+  auditing, tidying, or exporting JLCEDA schematics, symbols, footprints, PCBs,
+  or library devices.
 license: MIT
-compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client v4.1.70+ (v4.1.128+ recommended)
+compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client (built-in CLI requires CLI-capable client release such as v4.1.70+)
 metadata:
   author: qtfyzzl
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
-# 嘉立创EDA专业版（JLCEDA Pro v4.1+）AI 工程与操作规范
+# 嘉立创EDA专业版（JLCEDA Pro）AI 工程与操作规范
 
-面向 **`lceda-pro` / `easyeda-pro v4.1.70+`（推荐 `v4.1.128+`）**，支持 **官方内置 CLI 主通道** 与 **`jlc-eda-mcp` 网关兼容通道**。动手前按当前阶段按需读取子规范（渐进式加载，勿一次性全读）：
+支持 **官方内置 CLI 主通道（`lceda-pro` / `easyeda-pro`）** 与 **`jlc-eda-mcp` 网关兼容通道**。动手前按当前任务阶段按需读取子规范（渐进式加载，勿一次性全读）：
 
-- **官方 CLI / `.eprj3` / `Source API` 规范**：调用 `lceda-pro.exe`、`doc api`、`SCH_Source*` 与异步等待屏障前，必读 [lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md)。
+- **官方 CLI / `.eprj3` / `Source API` 规范**：调用 CLI、`doc api`、`Source API` 与异步等待屏障前，必读 [lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md)。
 - **电源架构与 T0/T1/T2 器件必要性策略**：规划供电树、评估保护/滤波器件去留与收敛 BOM 前，必读 [power-architecture-and-bom-strategy.md](references/power-architecture-and-bom-strategy.md)。
 - **模拟电路与电源完整性规则**：核算 LDO/Buck 降额、ESR、MLCC 偏压、Op-Amp/ADC、I2C 或运行 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) 时，必读 [analog-electrical-rules.md](references/analog-electrical-rules.md)。
 - **原理图排版美学规范**：排布图幅、标题栏避让、分区框与短引线前，必读 [schematic-layout-style.md](references/schematic-layout-style.md)。
 - **PCB 布局布线与 DFM 清单**：进入 `importChanges`、P0–P7 布局、Net Class、铺铜与 DRC/导出前，必读 [pcb-layout-and-dfm.md](references/pcb-layout-and-dfm.md)。
+
+---
+
+## 版本解耦与知识权威度分级（防客户端升级误导）
+
+严禁将历史版本的临时 Bug 或特定参数个数当作永恒定律。所有规则严格按以下**三级权威度**执行：
+
+1. **第一权威：本机客户端实时自省（Runtime Introspection First）**
+   - 当前安装客户端实时返回的 `--help`、`doctor`、`doc api`、`doc format`（或 MCP `easyeda_api_describe`）是**唯一最高权威**。
+   - **冲突裁决铁律**：一旦本 Skill 记录的静态方法名、参数顺序/类型、返回值结构或功能可用性与本机 `doc api` 输出不一致，**无条件服从本机 `doc api`**，绝不按旧经验硬套。
+2. **第二权威：跨版本恒成立的硬件工程与物理不变量**
+   - 下方的「设计对话交互铁律」、电源树预算与 T0/T1/T2 必要性分级、器件热耗/降额/ESR/偏压/极性物理规律、正交连通几何与排版/DFM 原则，均源自电子工程客观规律与基础数据模型，**不随 EDA 版本变化而失效**。
+3. **第三权威：防御性调用习惯（Defensive Patterns，向前兼容）**
+   - 针对客户端模态弹窗、异步落盘、属性覆盖等机制，一律采用**「先探测能力 → 先读后改（Read-Modify-Write）→ 写后状态复验」**的防御性写法。即便新版客户端已优化底层行为，防御性写法依然 100% 安全无副作用，不会产生反向误导。
 
 ---
 
@@ -38,42 +52,37 @@ metadata:
 
 ---
 
-## 标准调用流程（v4.1+ 双通道）
+## 标准调用流程（动态探测 + 双通道协同）
 
-1. **连接探测（同一任务固定单一通道，勿混切）**：
-   - **官方 CLI（主通道）**：运行 `doctor`（从 `value.bridgeVersion` 读版本，勿传 `--version`）、`mode query`、`session list`（Windows PowerShell 必须加 `| Out-String`）；长脚本走 `--code-file <tmp.js> --args '{...}'`；原理图优先 `SCH_Source*` + `waitForPersistReady` / `waitForAllDocsConsistent`；严禁关闭 `origin: "user"` 用户窗口。
-   - **MCP 网关（兼容通道）**：调 `easyeda_bridge_status` 确认 `count > 0`，多窗口用 `easyeda_select_window`；若遇宿主对非空 `args` 数组序列化异常，改传 `argsJson`。
-2. **渐进查签名，严禁盲猜 API 与枚举**：
-   - CLI 用 `doc api --search <kw>` → `--class-name <Cls>` → `--method-name <m>`（禁裸跑 `doc api`）；MCP 用 `easyeda_api_search` + `easyeda_api_describe`。
-   - `SCH_Source*` 必传 `{ projectId, schematicName, pageName }` 三元组并校验内层 `.ok`，`properties` 禁传 `Symbol`/`Device`/`Footprint`/`Unique ID` 保留键。
-3. **核对激活文档类型**（`dmt_SelectControl.getCurrentDocumentInfo()`）：
-   - `1` 原理图页、`2` 符号、`3` PCB、`4` 封装、`5` 工程（`sch_*` 仅 `1|2` 有效，`pcb_*` 仅 `3|4` 有效；切页用 `dmt_EditorControl.activateDocument([tabId])`）。
-
----
-
-## 画布基准参数速查
-
-- **单位**：PCB / 封装（`pcb_*`）为 **`mil`**（`1 mm ≈ 39.3701 mil`），动手前用 `pcb_Document.getCanvasOrigin()` 核对原点；原理图 / 符号（`sch_*`）为 **`0.01 inch`（`10 mil`）**，常用图幅 `A4 = 1170×825`、`A3 = 1655×1170`（模块 `≥ 5` 个选 A3）。
-- **常用 PCB 图层（`EPCB_LayerId`）**：`1` `TOP`、`2` `BOTTOM`、`3` `TOP_SILKSCREEN`、`4` `BOTTOM_SILKSCREEN`、`9` `TOP_ASSEMBLY`、`11` `BOARD_OUTLINE`、`12` `MULTI`（通孔焊盘必用 `12`）、`13` `DOCUMENT`（4 层板内电层自 `15` 起）。
-- **大小写敏感枚举**：
-  - `ESCH_PrimitivePinType`：`'IN'`、`'OUT'`、`'BI'`（全大写），`'Passive'`、`'Open Collector'`、`'Open Emitter'`、`'Power'`、`'Ground'`、`'HIZ'`、`'Terminator'`、`'Undefined'`（首字母大写）。
-  - `ESCH_PrimitiveComponentType`：`'part'`、`'sheet'`、`'netflag'`、`'netport'`。
+1. **连接与能力探测（同一任务固定单一通道，勿混切）**：
+   - **官方 CLI（主通道）**：先运行 `doctor`（读取 `value.bridgeVersion` 确认连通与版本）、`mode query`、`session list`（Windows PowerShell 调用 GUI 二进制须接 `| Out-String` 防止丢 stdout）；长脚本走 `--code-file <tmp.js> --args '{...}'`；严禁关闭或中断 `origin: "user"` 用户窗口。
+   - **MCP 网关（兼容通道）**：调 `easyeda_bridge_status` 确认 `count > 0`，多窗口用 `easyeda_select_window`；若宿主对非空 `args` 数组序列化异常，改传 `argsJson`。
+2. **调前动态查签名（拒绝死记硬背 API）**：
+   - CLI 用 `doc api --search <kw>` → `--class-name <Cls>` → `--method-name <m>`（禁裸跑 `doc api` 倾倒全量）；MCP 用 `easyeda_api_search` + `easyeda_api_describe`。
+   - 原理图或 PCB 优先探测当前版本是否已导出对应的 `*_Source*` 数据源接口与 `waitFor*` 等待屏障；若某方法在当前版本未导出或签名已演进，按 `doc api` 实况选用对应稳定接口。
+3. **核对激活文档上下文**：调用 `dmt_SelectControl.getCurrentDocumentInfo()` 确认 `documentType`（原理图/符号/PCB/封装/工程）与当前标签页匹配后再调图元接口；切页用 `dmt_EditorControl.activateDocument`。
 
 ---
 
-## v4.1+ 核心 API 与防弹窗铁律（精简版）
+## 画布与物理坐标不变量（参考基准）
 
-1. **器件选型与工程库防阻塞弹窗**：
-   - 通用阻容、开关、二极管、常见 IC 优先用 `lib_Device.search` 搜立创系统库真实器件放置，严禁放置未绑定封装的“裸符号”。
-   - 放置前先搜 `lib_Device.search(name, "project", null, null, 20, 1)`：已入图器件直接复用工程库对象，**严禁再用个人库对象重复 `create` 或同名删建**（会触发“器件有更新”模态弹窗阻塞）；自定义器件按「保存符号 → 保存 `1..N` 封装 → `lib_Device.modify` 绑定 → 最后入图」顺序执行。
-   - 打开库符号/封装统一调 `dmt_EditorControl.openLibraryDocument([libUuid, "2"|"4", uuid])`（第 2 参必须为字符串 `"2"` 或 `"4"`，勿用 `openInEditor`）。
-2. **属性无损修改与引脚极性真值**：
-   - `sch_PrimitiveComponent.modify` 仅对 `componentType === "part"` 调用；必须先 `get([id])` 并完整回传原 `supplierId` 与浅拷贝 `otherProperty`（键名禁套多余双引号，阻容值统一用 `Value`）；`delete` 仅传 1 个参数；`sch_PrimitivePin.modify` 必须显式传原 `y` 坐标。
-   - **严禁凭 `rotation` 推断二极管/TVS/电解极性**（不同器件 `0°` 朝向各异），必须用 `SCH_SourcePin.getGeometry()` + `eda.sch_Netlist.getNetlist('JLCEDA')` `pinInfoMap` 核实真实引脚所连网络。
-3. **导线正交 `4N` 与 T 型节点拓扑**：
-   - 导线读回 `line` 为 `4N` 扁平独立线段 `[x1,y1,x2,y2,...]`，写入须为严格水平/垂直正交段；T 型交点必须拆段共享精确端点（跨过中间不算连通），单点 4 路星形分支拆为「主干 + 分支」分次创建。
-4. **门禁审计与 DRC 边界**：
-   - 封装页（`documentType: 4`）禁调 `pcb_Drc.check`；原理图完稿或转 PCB 前必跑 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs)（支持 `--strict`、`--min-score 90`、`--json`，输出百分制评分与 `fix:` 建议）。
+- **画布单位**：PCB / 封装画布单位为 **`mil`**（`1 mm ≈ 39.3701 mil`），动手前用 `pcb_Document.getCanvasOrigin()` 核对原点；原理图 / 符号画布步长为 **`0.01 inch`（`10 mil`）**，常用图幅 `A4 = 1170×825`、`A3 = 1655×1170`（模块 `≥ 5` 个优先 A3）。
+- **枚举与图层查询原则**：常用顶/底铜层为 `1`/`2`、板框层 `11`、通孔多层 `12`；凡涉及引脚电气类型（`ESCH_PrimitivePinType`）、图元类别、焊盘形状或内电层 ID，**写入前若有不确定一律通过 `doc api` 核对当前版本枚举定义**（严格区分大小写）。
+
+---
+
+## 防御性工程与调用习惯（跨版本向前兼容）
+
+1. **工程库快照防弹窗机制（基于嘉立创工程库数据模型）**：
+   - 通用阻容、开关、二极管、常见 IC 优先通过 `lib_Device.search` 选用立创系统库真实带封装器件，禁止向原理图直接放置无封装的“裸符号”。
+   - 放置已入图器件前先搜 `"project"` 工程库复用现有器件引用，避免重复用个人库对象 `create` 或同名删建触发客户端“器件更新确认”模态框阻塞；自定义器件遵循「保存符号 → 保存匹配封装 → 绑定 Device → 最后入图」顺序。
+   - 打开库文档或替换图框前先用 `doc api` 核对接口参数类型（如 `openLibraryDocument` 的 `docType` 类型）；若写操作遇请求超时，**先读取当前页面/图元状态复验是否已生效，切勿盲目重复写入**。
+2. **防御性 Read-Modify-Write 与真实引脚极性核查**：
+   - 修改器件或引脚前先 `get` 读取现存完整对象，筛选目标图元类型（如 `part`），保留未修改属性（如 `supplierId`、`otherProperty`、原坐标；属性键勿套多余引号）后写回，防止缺省字段被清空。
+   - **严禁凭 `rotation` 角度臆测二极管/TVS/电解极性**（不同库器件 `0°` 初始朝向各异），必须通过引脚几何接口（`SCH_SourcePin.getGeometry` 或 `getAllPinsByPrimitiveId`）结合网表 `pinInfoMap` 核实真实引脚所连网络。
+3. **正交连通几何与互补式质量门禁**：
+   - 导线保持水平/垂直正交，引脚与网络符号必须精确落在导线端点上，T 型交点显式拆段共享端点（防跨线虚连），复杂星形汇流点按「主干 + 分支」分段写入。
+   - 先结合当前客户端原生 ERC/DRC 检查（若新版原生接口返回明细违例列表应直接采纳），再运行只读脚本 [sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) 完成原生 DRC 不覆盖的模拟降额、T0/T1/T2 电源策略与 `E01–E11` 百分制门禁审计。
 
 ---
 
@@ -81,6 +90,6 @@ metadata:
 
 | 本地只读脚本已证明（有确定性证据） | 嘉立创 EDA 客户端仍必须复核（本地无证据） |
 | :--- | :--- |
-| 原理图 4N 导线端点连通、引脚悬空、未拆分 T 型节点、多网短路（`E01–E03`） | 客户端完整原生 DRC/ERC（自定义规则、差分对、阻抗） |
+| 原理图导线端点连通、引脚悬空、未拆分 T 型节点、多网短路（`E01–E03`） | 客户端完整原生 DRC/ERC（自定义规则、差分对、阻抗） |
 | 基于真实引脚坐标与网表的 TVS/LED/电解极性、MLCC 降额、I2C/ADC 与封装绑定（`E04–E09`） | PCB 真实铺铜填充、孤岛死铜、大电流过孔载流与回流路径 |
 | 标题栏禁区、页内 NetPort 与双稳压源冲突 / P-MOS 热瓶颈 / AMS1117 ESR 策略（`E10–E11`） | 3D 结构干涉、实物封装公差、温升与上电时序实测 |

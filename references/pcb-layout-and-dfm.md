@@ -13,8 +13,8 @@
 
 在执行 `pcb_Document.importChanges()` 之前，必须先过数值与连通门禁（**禁止靠心算凑线宽或位置**）：
 
-1. **原理图拓扑与电气前置审计（因 `sch_Drc.check` 仅返 `boolean`）**：
-   - 详尽模拟/电源规则与电源策略见 [analog-electrical-rules.md](analog-electrical-rules.md) 及 [power-architecture-and-bom-strategy.md](power-architecture-and-bom-strategy.md)，转 PCB 前先运行只读脚本 [sch-electrical-audit.mjs](../scripts/sch-electrical-audit.mjs) 确认 `ERROR == 0`（无悬空脚、无未绑定 `Footprint`、无单向 TVS/电解反接、无双稳压源同轨冲突）。
+1. **原理图拓扑与模拟/电源前置审计（与客户端原生 ERC/DRC 互补）**：
+   - 先用 `doc api --class-name SCH_Drc` 确认并运行当前客户端原生检查（若当前版本原生接口支持返回违例明细则一并处理）；同时运行只读脚本 [sch-electrical-audit.mjs](../scripts/sch-electrical-audit.mjs) 覆盖原生 DRC 不涉及的模拟降额与电源策略，确认 `ERROR == 0`（详尽规则见 [analog-electrical-rules.md](analog-electrical-rules.md) 及 [power-architecture-and-bom-strategy.md](power-architecture-and-bom-strategy.md)）。
 2. **模拟/电源与总线数值校核**：
    - **开关电源（Buck/Boost）**：按目标输入/输出算占空比与导通窗口；电感纹波按 `25–40%` 选取且满足 $I_{sat} \ge 1.25 \cdot I_{peak}$、$I_{dc} \ge 1.15 \cdot I_{rms}$；MLCC 去耦电容必须计入**直流偏压降额**（X5R/X7R 在额定耐压下有效容值常跌至标称的 **30–60%**）；输入电容承受 RMS 纹波电流 $I_{Cin,rms} = I_{out}\sqrt{D(1-D)}$。
    - **LDO 热裕量**：核算 $P_{diss} = (V_{in,max} - V_{out}) I_{out,max}$ 与结温 $T_J = T_A + P_{diss} R_{\theta JA}$。

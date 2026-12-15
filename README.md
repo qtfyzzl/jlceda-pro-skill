@@ -41,7 +41,7 @@
    - 零修改读取当前打开原理图，输出 **`[E01]–[E11]`** 诊断报告、**百分制量化评分（`0–100`）** 与 **每条告警自带可执行 `fix:` 修复建议**；
    - 支持 `--strict`（零容忍 WARN）、`--min-score <N>`（分数门禁）、`--json` 与 `--snapshot <file.json>` 离线模式；
    - 内置 7 种离线模拟/电源定量计算器（`pmos-loss` / `ldo` / `buck` / `divider` / `i2c` / `lc-damping` / `crystal`）。
-5. **离线回归评测集与 CI 保障（[eval/run-eval.mjs](eval/run-eval.mjs)）**：内置 6 套典型电路故障/健康基准快照与 7 项计算器断言，确保每次规则迭代不退化、无误报。
+5. **离线回归评测集与抗版本演进设计（[eval/run-eval.mjs](eval/run-eval.mjs)）**：内置 6 套典型电路快照与 7 项计算器断言；采用**「本机运行时 `doc api` 最高权威 + 电子工程物理不变量 + 防御性调用习惯」**三级解耦架构，防止客户端升级导致旧版经验误导。
 
 ---
 
@@ -104,7 +104,7 @@
 
 4. 本机嘉立创EDA专业版只读探测（严禁关闭、重启或修改任何已打开的 EDA 窗口）：
    - 探测本机安装的国内版 lceda-pro 或国际版 easyeda-pro 可执行文件（如 Windows 默认 "C:/Program Files/lceda-pro/lceda-pro.exe" 或 "C:/Program Files/easyeda-pro/easyeda-pro.exe"，以及 PATH / 注册表 / macOS / Linux 常见安装位置）。
-   - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（注意：不要传不存在的 `--version` 参数，版本号从 `doctor` 返回的 `value.bridgeVersion` 读取，要求 >= 4.1.70；在 Windows PowerShell 中调用 GUI 可执行文件必须接 `| Out-String` 才能捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
+   - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（注意：优先从 `doctor` 返回的 `value.bridgeVersion` 读取版本号，命令行参数以当前客户端 `--help` 为准；在 Windows PowerShell 中调用 GUI 可执行文件须接 `| Out-String` 捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
 
 5. 最后按清单向我汇报：
    - Skill 实际安装路径与 13 项回归测试结果；
@@ -113,7 +113,7 @@
 
 ### 2. 环境依赖
 - **Node.js `v18+`**（零第三方依赖，直接运行审计脚本与回归测试）
-- **嘉立创 EDA 专业版 `v4.1.70+`**（实测 `v4.1.128+` 支持完整 `SCH_Source*` 与 CLI `invoke` 审计）
+- **嘉立创 EDA 专业版桌面端**（内置 CLI 需客户端支持命令行模式，如 `v4.1.70+`；具体支持接口以本机 `doc api` 实时探测为准）
 
 ### 3. 手动安装为 Agent Skill
 - **方式 A（Git 克隆安装）**：

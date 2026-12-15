@@ -1,6 +1,8 @@
 # 嘉立创EDA专业版 官方 CLI（`lceda-pro`）与 `.eprj3` / `Source API` 调理规范
 
-本规范融合官方 `easyeda/easyeda-cli-skill` 规范与本机实测验证，适用于 **`lceda-pro`（国内版 `v4.1.70+`；`Source API` 与双屏障推荐 `v4.1.118+`；本机实测 `v4.1.128.eafc08c8`）**。
+本规范面向支持内置命令行的 **嘉立创EDA专业版桌面端（`lceda-pro` / `easyeda-pro`，最低基线 `v4.1.70+`）**。
+
+> **防过时最高原则**：客户端随版本迭代会不断新增或转正接口（如 `Source API`、等待屏障、新 CLI 子命令）。**一切命令行参数、类名、方法签名、枚举与文件格式字段，永远以本机当前运行客户端的 `--help`、`doc api`、`doc format` 实时输出为唯一权威**；下文具体接口说明均为防御性指引，若与本机 `doc` 输出不同，无条件以本机 `doc` 为准。
 
 ---
 
@@ -58,10 +60,10 @@
    - 每个 Source 方法独立返回 `{ ok, value, error }`，必须在 JS 代码内显式校验 `if (!res.ok) throw new Error(...)`。
    - Source 写入是**字面几何**（不自动吸附合并、跨过引脚不算连通、交叉不自动相连，线段必须水平/垂直）。
    - 向 `properties` 传 `Symbol`、`Device`、`Footprint`、`Unique ID` 等内部保留键会被拒（`PARAM_INVALID`），修改前务必先用 `doc api --class-name <Options>` 核对允许字段。
-4. **写入后必须按需求等待对应异步屏障（版本门槛与职责分离）**：
-   - **要读磁盘 / `.eprj3` 交接 / 关闭会话 / 切换项目** → `await eda.sch_SourceDocument.waitForPersistReady({ projectId })`（`v4.1.106+`；云工程返回 `{ notApplicable: true }` 即成功；超时可加大 `timeoutMs` 至最大 `120000`）。
-   - **要在图上查询网表 / 跑 DRC / 区域查询** → 需先确保原理图编辑器处于激活状态，再调用 `await eda.sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 })`（`v4.1.118+`；未激活原理图时会立即返回 `ok: false, timeout: false`）。
-   - **刚新建/重命名/删改工程树** → `DMT_Project.waitForReady(...)`；**刚打开画布标签页** → `DMT_EditorControl.waitForDocumentReady(tabId)`（`v4.1.79+`）。
+4. **写入后按本机支持情况等待异步屏障（先查 `doc api` 确认可用性）**：
+   - **要读磁盘 / `.eprj3` 交接 / 关闭会话 / 切换项目** → 优先检查并调用 `eda.sch_SourceDocument.waitForPersistReady({ projectId })`（云工程返回 `{ notApplicable: true }` 即成功；大工程可适当放宽 `timeoutMs`）。
+   - **要在图上查询网表 / 跑 DRC / 区域查询** → 确保目标编辑器已激活后调用 `eda.sch_Document.waitForAllDocsConsistent({ timeoutMs: 60000 })`。
+   - **刚新建/重命名/删改工程树或打开标签页** → 按 `doc api` 中 `DMT_Project` / `DMT_EditorControl` 提供的 `waitFor*Ready` 屏障等待就绪。
 
 ---
 
@@ -74,10 +76,10 @@
    - `invoke` 外层 `ok: true` 仅代表 JS 执行完毕，业务结果必须检查 `value`；超时（`REQUEST_TIMEOUT`）**不会打断已在运行的编辑器内代码**，不可盲目重试带副作用写操作。
    - 返回 `File`/`Blob` 需先在 JS 内用 `FileReader.readAsDataURL` 转 Base64 再返回。
 3. **文件系统与 `.eprj3` 校验边界**：
-   - `SYS_FileSystem` 仅允许写 `getProjectsPaths()` 返回的工程根路径之下；`saveFileToFileSystem(uri, fileData, fileName?)` 现为 3 参且无 `force` 强制覆盖参数。
+   - `SYS_FileSystem` 仅允许写 `getProjectsPaths()` 返回的工程根路径之下；调用 `saveFileToFileSystem` 前先用 `doc api --class-name SYS_FileSystem` 核对当前版本的参数列表。
    - `.eprj3`（文件夹化工程）保存即双向实时同步；若生成了完整 `.esch2`/`.epcb2`/`.epan2` 流文件，打开前跑 `format validate --file <path>`（注意同时检查内层 `value.ok` 与 `value.problems`）。
-4. **PCB 阶段回退规则**：
-   - **`PCB_Source*` 目前在客户端仍属 alpha**（方法常未下发到 `doc api`），PCB 操作一律使用稳定的 `PCB_Primitive*` 画布 API；
-   - 复杂 PCB 自动布线勿调固定 900 秒超时卡死的 `PCB_Document.autoRouting()`，改用异步作业接口 `startAutoRouting` + 轮询 `getAutoJobStatus`。
+4. **PCB 接口与自动布线动态探测策略（防死绑旧版假设）**：
+   - **先探测再选接口**：执行 PCB 读写前，先跑 `doc api --search PCB_Source` 查看当前客户端版本是否已正式下发所需的 `PCB_Source*` 方法；若当前版本尚未导出或仍不完整，则使用成熟的 `PCB_Primitive*` 画布 API（切勿不经探测盲目禁用新版能力，也勿盲调未导出的方法）。
+   - **长耗时作业优先异步接口**：调用自动布线等长耗时任务前，先通过 `doc api --class-name PCB_Document` 检查是否提供异步作业接口（如 `startAutoRouting` + `getAutoJobStatus`），优先采用异步轮询替代易阻塞超时的同步长调用。
 5. **CLI 内置 MCP 服务**：
    - 新版客户端自身也支持 `lceda-pro --mcp stdio`（本地）与 `lceda-pro --mcp http --port 3030 --token <t>`（远程/网页代理），可与或替代传统 WebSocket Bridge MCP 使用。

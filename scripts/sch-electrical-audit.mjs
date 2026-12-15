@@ -295,49 +295,62 @@ function round(val, digits) {
 // ============================================================================
 
 const INVOKE_COLLECTOR_JS = `
-const proj = await eda.dmt_Project.getCurrentProjectInfo();
-const schs = await eda.dmt_Schematic.getAllSchematicsInfo().catch(() => []);
-const pageInfo = await eda.dmt_Schematic.getCurrentSchematicPageInfo().catch(() => null);
-const netlistRaw = await eda.sch_Netlist.getNetlist('JLCEDA').catch(() => null);
+const safeCall = async (obj, method, ...args) => {
+  try {
+    if (!obj || typeof obj[method] !== 'function') return null;
+    return await obj[method](...args);
+  } catch {
+    return null;
+  }
+};
+const proj = await safeCall(eda.dmt_Project, 'getCurrentProjectInfo');
+const schs = (await safeCall(eda.dmt_Schematic, 'getAllSchematicsInfo')) || [];
+const pageInfo = await safeCall(eda.dmt_Schematic, 'getCurrentSchematicPageInfo');
+const netlistRaw = await safeCall(eda.sch_Netlist, 'getNetlist', 'JLCEDA');
 let netlist = null;
 if (typeof netlistRaw === 'string' && netlistRaw.trim().startsWith('{')) {
-  netlist = JSON.parse(netlistRaw);
+  try { netlist = JSON.parse(netlistRaw); } catch {}
+} else if (netlistRaw && typeof netlistRaw === 'object') {
+  netlist = netlistRaw.components ? netlistRaw : (netlistRaw.value && netlistRaw.value.components ? netlistRaw.value : null);
 }
-const components = await eda.sch_PrimitiveComponent.getAll().catch(() => []);
-const wires = await eda.sch_PrimitiveWire.getAll().catch(() => []);
-const rects = await eda.sch_PrimitiveRectangle.getAll().catch(() => []);
-const texts = await eda.sch_PrimitiveText.getAll().catch(() => []);
-const polys = await eda.sch_PrimitivePolygon.getAll().catch(() => []);
+const components = (await safeCall(eda.sch_PrimitiveComponent, 'getAll')) || [];
+const wires = (await safeCall(eda.sch_PrimitiveWire, 'getAll')) || [];
+const rects = (await safeCall(eda.sch_PrimitiveRectangle, 'getAll')) || [];
+const texts = (await safeCall(eda.sch_PrimitiveText, 'getAll')) || [];
+const polys = (await safeCall(eda.sch_PrimitivePolygon, 'getAll')) || [];
 
 const schName = (pageInfo && pageInfo.parentSchematicName) || (schs[0] && schs[0].name);
 const pageName = (pageInfo && pageInfo.name) || (schs[0] && schs[0].page && schs[0].page[0] && schs[0].page[0].name);
 
 const pinGeoms = {};
-if (proj && schName && pageName) {
-  for (const c of components) {
-    if (c.componentType !== 'part') continue;
-    const g = await eda.sch_SourcePin.getGeometry({
+for (const c of components) {
+  if (c.componentType !== 'part') continue;
+  let geomArr = null;
+  if (proj && schName && pageName) {
+    const g = await safeCall(eda.sch_SourcePin, 'getGeometry', {
       projectId: proj.uuid,
       schematicName: schName,
       pageName,
       primitiveId: c.primitiveId,
-    }).catch(() => null);
-    if (g && g.ok && Array.isArray(g.value) && g.value.length > 0) {
-      pinGeoms[c.primitiveId] = g.value;
-    } else {
-      const fb = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.primitiveId).catch(() => null);
-      if (Array.isArray(fb) && fb.length > 0) {
-        pinGeoms[c.primitiveId] = fb.map((p) => ({
-          pinId: p.primitiveId,
-          pinNumber: p.pinNumber,
-          pinName: p.pinName,
-          x: p.x,
-          y: p.y,
-          side: 'unknown',
-          length: p.pinLength || 0,
-          direction: p.pinType || 'Undefined',
-        }));
-      }
+    });
+    if (Array.isArray(g) && g.length > 0) geomArr = g;
+    else if (g && g.ok && Array.isArray(g.value) && g.value.length > 0) geomArr = g.value;
+  }
+  if (geomArr) {
+    pinGeoms[c.primitiveId] = geomArr;
+  } else {
+    const fb = await safeCall(eda.sch_PrimitiveComponent, 'getAllPinsByPrimitiveId', c.primitiveId);
+    if (Array.isArray(fb) && fb.length > 0) {
+      pinGeoms[c.primitiveId] = fb.map((p) => ({
+        pinId: p.primitiveId,
+        pinNumber: p.pinNumber,
+        pinName: p.pinName,
+        x: p.x,
+        y: p.y,
+        side: p.side || 'unknown',
+        length: p.pinLength || 0,
+        direction: p.pinType || 'Undefined',
+      }));
     }
   }
 }

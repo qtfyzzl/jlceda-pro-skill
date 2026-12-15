@@ -9,7 +9,7 @@
 - **标准图幅尺寸（原理图画布步长 `0.01 inch`，`10` 单位 = `0.1 inch`）**：
   - `Drawing-Symbol_A4`：`1170 × 825`（适合模块 `≤ 4` 个的简单电路）。
   - `Drawing-Symbol_A3`：`1655 × 1170`（**模块 `≥ 5` 个、含主控+电源+驱动+多传感器时必须默认选用**）。
-  - 替换已有图框若遇弹窗触发 `30000ms` 超时，先调用 `dmt_Schematic.getCurrentSchematicPageInfo()` 复验是否已生效。
+  - 替换已有图框若遇弹窗阻塞导致请求超时，先调用 `dmt_Schematic.getCurrentSchematicPageInfo()` 复验是否已生效，勿盲目重复写入。
 - **右下角标题栏硬禁区（`Title Block Position = "3"`）**：
   - 图框内可用区距左/上/右边至少保留 `20~30` 单位边距（即 A3 可用范围 `X ∈ [30..1630]`、`Y ∈ [30..1140]`）。
   - **右下角必须彻底让空**：右侧区块底边主动收底在 **`Y ≥ 210`**（`1655 × 1170` 下 `X ≥ 940, Y ∈ [0..205]` 为标题栏禁区；`1170 × 825` 下右侧同样至少保留 `Y ≥ 200` 以上），严禁任何元件、引脚、短线或备注文本压入标题栏。
@@ -31,7 +31,7 @@
 ### 模式 B：全图共边分隔线（参考 `STM32F103` / `hexapod` 工程）
 - 使用 `sch_PrimitivePolygon` 从外边框向对面边框拉出横/纵直线切分功能格，做到全页无重叠矩形边线、无间隙浪费。
 
-> **坐标读取提示**：`v4.1+` 中 `sch_PrimitiveRectangle.getAll()` 的 `topLeftY` 为正常正坐标（`Y_bottom = topLeftY - height`）；若需兼容早期旧存档的负号序列化，统一取 `Y_top = Math.abs(topLeftY)` 即可。
+> **坐标读取兼容**：对 `sch_PrimitiveRectangle.getAll()` 返回的 `topLeftY` 统一按 `Y_top = Math.abs(topLeftY)`、`Y_bottom = Y_top - height` 计算，即可同时兼容正坐标与旧存档负号序列化。
 
 ---
 

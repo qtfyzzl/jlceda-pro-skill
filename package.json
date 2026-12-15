@@ -1,6 +1,6 @@
 {
   "name": "jlceda-pro-skill",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "JLCEDA Pro / EasyEDA Pro AI Agent skill, power architecture strategy guide, and E01-E11 read-only electrical audit suite.",
