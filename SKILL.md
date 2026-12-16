@@ -10,7 +10,7 @@ license: MIT
 compatibility: Requires Node.js 18+ and JLCEDA Pro / EasyEDA Pro desktop client (built-in CLI requires CLI-capable client release such as v4.1.70+)
 metadata:
   author: qtfyzzl
-  version: "2.5.0"
+  version: "2.6.0"
 ---
 
 # 嘉立创EDA专业版（JLCEDA Pro）AI 工程与操作规范
@@ -87,7 +87,9 @@ metadata:
 
 ---
 
-## 校验责任边界（严禁虚报“已可投产”）
+## 校验责任边界与强制审计门禁（严禁虚报“已可投产”）
+
+> **强制收尾动作**：每次原理图绘图、修改或转 PCB（`importChanges`）前，**必须运行** `node scripts/sch-electrical-audit.mjs`（正式交付推荐加 `--strict --min-score 90`），确认 `ERROR=0` 且逐条处理告警中的 `fix:` 修复建议；**禁止跳过审计直接宣称电路或 PCB 就绪**。
 
 | 本地只读脚本已证明（有确定性证据） | 嘉立创 EDA 客户端仍必须复核（本地无证据） |
 | :--- | :--- |

@@ -56,9 +56,14 @@
    （名称必须从 `getAllSchematicsInfo()` / `getAllSchematicPagesInfo()` 读取，禁止猜测。）
 2. **用 `SCH_SourcePin.getGeometry()` 消除坐标盲猜**：
    - 直接返回全部引脚的真实 `side`、`length`、`direction` 与含旋转/镜像的 `bodyBBox`，用于精准推导 `30` 单位引线、端口齐平与碰撞避让（彻底替代老版本人工推算）。
-3. **检查内层 `res.ok` + 严格保留键规则**：
+3. **检查内层 `res.ok`、参数取值来源与保留键规则**：
    - 每个 Source 方法独立返回 `{ ok, value, error }`，必须在 JS 代码内显式校验 `if (!res.ok) throw new Error(...)`。
-   - Source 写入是**字面几何**（不自动吸附合并、跨过引脚不算连通、交叉不自动相连，线段必须水平/垂直）。
+   - **系统库 `libraryUuid` 与 `add` 器件 `name` 取值来源（P0 高频坑）**：
+     - 系统库不能瞎猜 `'lcsc'`，必须先调用 `await eda.lib_LibrariesList.getSystemLibraryUuid()` 获取真实 UUID（`0819f05c4eef4c71ace90d822a990e87`）；
+     - `SCH_SourcePrimitiveComponent.add` 的 `name` 必须是**精确型号全名**（如 `tlc555qdrg4`、`0603WAF1002T5E`），严禁填缩写或 device `uuid`！建议来自 `getByLcscIds` 的 `name` 或 `batchSearchDevices` 的 `attributes['Manufacturer Part']` / `displayTitle`（或直接使用 `scripts/ir-resolve.mjs` 自动查库绑定）。
+   - **Source `get` vs Canvas `get` 返回形态差异 + `addNetLabel` 精度铁律**：
+     - `SCH_SourcePrimitiveComponent.get` 返回**单个对象**（内含 `pins` 数组，带 `pinNumber`、`pinName` 与**绝对坐标** `x/y`），与 `LIB_Symbol.getGeometry` 的 `rot=0` 相对坐标互补；而 `PCB_PrimitiveComponent.get` / `getAll` 返回**普通对象数组**（直接读 `.designator`、`.x`、`.y`，切勿调用不存在的 `getState_Designator()`）。
+     - Source 写入是**字面几何**（不自动吸附合并）：`addNetLabel(net, x, y)` 必须精确落在引脚端点绝对坐标上（哪怕偏移 10 单位也会直接导致整颗器件悬空！），且每次 `addNetLabel` 会隐式生成导线组。
    - 向 `properties` 传 `Symbol`、`Device`、`Footprint`、`Unique ID` 等内部保留键会被拒（`PARAM_INVALID`），修改前务必先用 `doc api --class-name <Options>` 核对允许字段。
 4. **写入后按本机支持情况等待异步屏障（先查 `doc api` 确认可用性）**：
    - **要读磁盘 / `.eprj3` 交接 / 关闭会话 / 切换项目** → 优先检查并调用 `eda.sch_SourceDocument.waitForPersistReady({ projectId })`（云工程返回 `{ notApplicable: true }` 即成功；大工程可适当放宽 `timeoutMs`）。
@@ -71,8 +76,9 @@
 
 1. **会话生命周期管理**：
    - 打开工程：`open --path "C:/.../MyBoard.eprj3" [--headless true]`；用完自己新建的窗口必须 `session close --session <id> --destroy`，绝不遗留游离渲染窗口，更绝不调用 `stop` / `session abort` 或关掉 `origin: user` 窗口。
-2. **`invoke` 脚本调用规范**：
+2. **`invoke` 脚本调用规范（防 `async function` 静默返回 `null`）**：
    - 较长或生成式 JS 代码禁止内联到 `--code`（Windows 命令行上限约 32 KB 会报 `ENAMETOOLONG`），统一写入临时 `.js` 文件并通过 `--code-file <path> --args '{...}'` 传入（代码内通过 `__CLI__.args` 读取）。
+   - **`--code` / `--code-file` 本身就是 async 函数体，严禁自己再包一层 `async function run(){...}`**（否则主流程不会 `await` 它，直接秒级返回 `value: null`）：直接写 `const info = await eda.dmt_Project.getCurrentProjectInfo(); return info;`。
    - `invoke` 外层 `ok: true` 仅代表 JS 执行完毕，业务结果必须检查 `value`；超时（`REQUEST_TIMEOUT`）**不会打断已在运行的编辑器内代码**，不可盲目重试带副作用写操作。
    - 返回 `File`/`Blob` 需先在 JS 内用 `FileReader.readAsDataURL` 转 Base64 再返回。
 3. **文件系统与 `.eprj3` 校验边界**：

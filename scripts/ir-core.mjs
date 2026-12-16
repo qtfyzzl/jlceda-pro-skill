@@ -14,31 +14,22 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readJsonFile } from './lib/cli.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SCHEMA_PATH = path.resolve(__dirname, '../schemas/circuit-ir.v1.schema.json');
+export const CIRCUIT_IR_SCHEMA = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 
 // Live-verified JLCEDA Pro schematic Y-up 90-degree CCW side cycle:
 // rot=0 -> idx + 0; rot=90 -> idx + 1; rot=180 -> idx + 2; rot=270 -> idx + 3
 export const SIDES_CCW = ['right', 'top', 'left', 'bottom'];
-export const VALID_SIDES = new Set(SIDES_CCW);
-export const VALID_TIERS = new Set(['T0', 'T1', 'T2']);
-export const VALID_SIGNAL_CLASSES = new Set([
-  'power_high_di_dt',
-  'switching_node',
-  'analog_sensitive',
-  'clock_rf',
-  'digital_bus',
-  'general',
-]);
-export const VALID_BLOCK_ROLES = new Set([
-  'power_input',
-  'buck_switching',
-  'ldo_linear',
-  'mcu_core',
-  'analog_afe',
-  'sensor_bus',
-  'actuator_drive',
-  'io_interface',
-  'general',
-]);
+export const VALID_SIDES = new Set(CIRCUIT_IR_SCHEMA.properties.components.items.properties.orient.properties.primary.properties.side.enum);
+export const VALID_TIERS = new Set(CIRCUIT_IR_SCHEMA.properties.components.items.properties.tier.enum);
+export const VALID_SIGNAL_CLASSES = new Set(CIRCUIT_IR_SCHEMA.properties.blocks.items.properties.signalClass.enum);
+export const VALID_BLOCK_ROLES = new Set(CIRCUIT_IR_SCHEMA.properties.blocks.items.properties.role.enum);
+export const VALID_STAGES = new Set(CIRCUIT_IR_SCHEMA.properties.stage.enum);
+export const VALID_NET_CLASSES = new Set(CIRCUIT_IR_SCHEMA.properties.nets.items.properties.class.enum);
+export const VALID_WIRE_STYLES = new Set(CIRCUIT_IR_SCHEMA.properties.nets.items.properties.wireStyle.enum);
 
 export const DEFAULT_PIN_GROUPS = {
   mergePowerPins: ['GND', 'PGND', 'AGND', 'DGND', 'EP', 'PAD'],
@@ -285,12 +276,18 @@ export function validateCircuitIr(ir) {
   if (!ir || typeof ir !== 'object') {
     return { ok: false, errors: ['IR root must be a JSON object'], warnings };
   }
-  if (ir.irVersion !== '1.0') errors.push(`Unsupported irVersion "${ir.irVersion}" (expected "1.0")`);
-  if (!['draft', 'canonical'].includes(ir.stage)) errors.push(`Invalid stage "${ir.stage}" (expected "draft"|"canonical")`);
+  for (const reqKey of CIRCUIT_IR_SCHEMA.required || []) {
+    if (ir[reqKey] === undefined) errors.push(`Missing required top-level field "${reqKey}"`);
+  }
+  if (ir.irVersion !== CIRCUIT_IR_SCHEMA.properties.irVersion.const) {
+    errors.push(`Unsupported irVersion "${ir.irVersion}" (expected "${CIRCUIT_IR_SCHEMA.properties.irVersion.const}")`);
+  }
+  if (!VALID_STAGES.has(ir.stage)) errors.push(`Invalid stage "${ir.stage}" (expected "draft"|"canonical")`);
   if (ir.ssot?.primary !== 'ir') errors.push(`ssot.primary must be "ir" to enforce Single Source of Truth`);
   if (!ir.meta?.projectName) errors.push(`meta.projectName is required`);
-  if (!ir.criticPolicy || ir.criticPolicy.maxIterations < 1 || ir.criticPolicy.maxIterations > 3) {
-    errors.push(`criticPolicy.maxIterations must be between 1 and 3 (got ${ir.criticPolicy?.maxIterations})`);
+  const maxIterCap = CIRCUIT_IR_SCHEMA.properties.criticPolicy.properties.maxIterations.maximum || 3;
+  if (!ir.criticPolicy || ir.criticPolicy.maxIterations < 1 || ir.criticPolicy.maxIterations > maxIterCap) {
+    errors.push(`criticPolicy.maxIterations must be between 1 and ${maxIterCap} (got ${ir.criticPolicy?.maxIterations})`);
   }
 
   const blockIds = new Set();
@@ -339,6 +336,12 @@ export function validateCircuitIr(ir) {
     if (!net.name) {
       errors.push(`Net with empty name`);
       continue;
+    }
+    if (net.class && !VALID_NET_CLASSES.has(net.class)) {
+      errors.push(`Net "${net.name}" has invalid class "${net.class}"`);
+    }
+    if (net.wireStyle && !VALID_WIRE_STYLES.has(net.wireStyle)) {
+      errors.push(`Net "${net.name}" has invalid wireStyle "${net.wireStyle}"`);
     }
     if (netNames.has(net.name)) errors.push(`Duplicate net entry "${net.name}"`);
     netNames.add(net.name);
@@ -495,7 +498,7 @@ function main() {
   if (cmd === 'validate') {
     const file = args[1];
     if (!file) throw new Error(`Usage: node scripts/ir-core.mjs validate <file.ir.json>`);
-    const ir = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    const ir = readJsonFile(file);
     const res = validateCircuitIr(ir);
     const digests = res.ok ? computeBlockDigests(ir) : null;
     console.log(JSON.stringify({ ...res, ...(digests ? { digests } : {}) }, null, 2));

@@ -21,6 +21,7 @@ import {
 } from '../scripts/ir-core.mjs';
 import { resolveDraftIr } from '../scripts/ir-resolve.mjs';
 import { compileIrPlan } from '../scripts/ir-apply-sch.mjs';
+import { evaluateCriticRound } from '../scripts/ir-critic-loop.mjs';
 import { snapshotToIr } from '../scripts/sch-to-ir.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -439,6 +440,82 @@ function makeSampleDraftIr() {
       allOrthogonal &&
       allFlagsUpright &&
       noCrossNetFlagCollision,
+  );
+}
+
+// IR-16: Stable title-hash block IDs survive adding/removing other partition rectangles
+{
+  const snapA = structuredClone(suite.auditCases[0].snapshot);
+  snapA.rects = [
+    { topLeftX: 40, topLeftY: 600, width: 300, height: 240 },
+  ];
+  snapA.texts = [{ x: 260, y: 380, content: '电源模块' }];
+  const irA = snapshotToIr(snapA);
+
+  const snapB = structuredClone(snapA);
+  snapB.rects.unshift({ topLeftX: 600, topLeftY: 900, width: 300, height: 240 });
+  snapB.texts.push({ x: 820, y: 680, content: '传感器总线' });
+  const irB = snapshotToIr(snapB);
+
+  const blkA = irA.blocks.find((b) => b.title === '电源模块');
+  const blkB = irB.blocks.find((b) => b.title === '电源模块');
+  check('ir:stable-title-hash-block-ids', Boolean(blkA && blkB && blkA.id === blkB.id && blkA.id.startsWith('blk_')));
+}
+
+// IR-17: Cross-block wire cleanup + orphan component pruning in dirty blocks
+{
+  const snap = structuredClone(suite.auditCases[0].snapshot);
+  snap.rects = [
+    { topLeftX: 40, topLeftY: 600, width: 300, height: 240 },
+    { topLeftX: 360, topLeftY: 600, width: 200, height: 240 },
+  ];
+  snap.texts = [
+    { x: 200, y: 380, content: '电源模块' },
+    { x: 460, y: 380, content: '采样模块' },
+  ];
+  // Add a cross-block wire starting inside block 1 (200,520) and ending inside block 2 (400,520)
+  snap.wires.push({ primitiveId: 'w_cross', net: '+5V', line: [200, 520, 400, 520] });
+  const ir = snapshotToIr(snap);
+  const lock = computeBlockDigests(ir);
+  // Remove C1 (in block 1) from IR -> triggers dirty block 1, should prune C1 AND remove cross-block wire w_cross
+  ir.components = ir.components.filter((c) => c.designator !== 'C1');
+  for (const n of ir.nets) n.pins = n.pins.filter((p) => !p.startsWith('C1.'));
+  const plan = compileIrPlan(ir, snap, lock);
+  check(
+    'ir:compile-cross-block-wires-and-orphan-prune',
+    plan.ops.removeParts.some((rp) => rp.designator === 'C1' && rp.primitiveId === 'p4') &&
+      plan.ops.removeWires.includes('w_cross'),
+  );
+}
+
+// IR-18: Parameterized E11 (2S 8.4V VBAT + generic P-MOS + placementHint.maxDistGrid check)
+{
+  const snap = structuredClone(suite.auditCases[2].snapshot);
+  // Replace AOD4185/XT60/CR3525 with generic names & add 2S battery spec via IR meta
+  const irMeta = {
+    meta: { powerSpecs: { vbatMaxV: 8.4, iActuatorMaxA: 12, keyedInput: true } },
+    components: [
+      { designator: 'Q1', placementHint: { near: 'J1.+#1', maxDistGrid: 30 } },
+    ],
+  };
+  const report = auditSnapshot(snap, { ir: irMeta });
+  check(
+    'ir:parameterized-e11-and-placement-hint',
+    report.findings.some((f) => f.code === 'E11' && f.message.includes('12A')) &&
+      report.findings.some((f) => f.code === 'E10' && f.message.includes('maxDistGrid=30')),
+  );
+}
+
+// IR-19: Critic Loop Driver (`ir-critic-loop.mjs`) halts on oscillation cycle across rounds
+{
+  const badSnap = suite.auditCases[4].snapshot;
+  const r1 = evaluateCriticRound({ snapshot: badSnap });
+  const r2 = evaluateCriticRound({ snapshot: badSnap, state: r1.state });
+  check(
+    'ir:critic-loop-driver-cycle-halt',
+    r1.decision.allowContinue === true &&
+      r2.decision.allowContinue === false &&
+      r2.decision.status === 'oscillation_cycle_detected',
   );
 }
 

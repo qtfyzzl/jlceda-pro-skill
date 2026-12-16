@@ -48,7 +48,8 @@
 ## 4. `jlc-eda-mcp` PCB 高频接口与签核门禁
 
 - **常用接口链**：
-  - 导图：`pcb_Document.importChanges`
+  - **导图前置绑定检查（重要）**：`pcb_Document.importChanges(schUuid, true)` 要求原理图与目标 PCB 归属于同一个 **Board（`Schematic1 → Board1 → PCB1`）**；游离新建、无 `parentBoardName` 绑定的 PCB 直接调 `importChanges` 会失败，需先确认或创建 Board 关联。
+  - **返回值形态提醒**：`pcb_PrimitiveComponent.getAll()` / `get()` 返回**普通对象数组**，直接读取 `c.designator`、`c.x`、`c.y`（单位 `mil`），不要臆造 `getState_*()` 方法；移动器件用 `pcb_PrimitiveComponent.modify(primitiveId, { x, y })`。
   - 规则：`pcb_Drc.createNetClass` / `addNetToNetClass` / `overwriteNetRules` / `check`
   - 图元：`pcb_PrimitiveComponent.getAll` / `modify`、`pcb_PrimitiveLine.create`、`pcb_PrimitiveVia.create`、`pcb_PrimitivePour.create` / `rebuildCopperRegions`、`pcb_PrimitiveRegion.create`
   - 自动布线联动：`pcb_ManufactureData.getDsnFile` → FreeRouting → `pcb_Document.importAutoRouteSesFile`

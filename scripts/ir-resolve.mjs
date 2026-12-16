@@ -14,13 +14,11 @@
  *     `placedPins` & `rotatedBodyBBox` for Phase-3 layout/compiler.
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-   applyRotationToSide,
+  applyRotationToSide,
   DEFAULT_PIN_GROUPS,
   VALID_SIDES,
   inferSideFromOffset,
@@ -31,78 +29,7 @@ import {
   solveOrientation,
   validateCircuitIr,
 } from './ir-core.mjs';
-
-const DEFAULT_CLI_PATHS = [
-  'C:/Program Files/lceda-pro/lceda-pro.exe',
-  'C:/Program Files/easyeda-pro/easyeda-pro.exe',
-];
-
-function parseCliArgs(argv) {
-  const opts = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) {
-      opts._.push(a);
-      continue;
-    }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) opts[key] = true;
-    else {
-      opts[key] = next;
-      i++;
-    }
-  }
-  return opts;
-}
-
-function findCliExecutable(explicitPath) {
-  if (explicitPath) return explicitPath;
-  for (const p of DEFAULT_CLI_PATHS) {
-    if (fs.existsSync(p)) return p;
-  }
-  return DEFAULT_CLI_PATHS[0];
-}
-
-function runCli(cliPath, args, stdinCode = null, cliArgsObj = null) {
-  let tmpFile = null;
-  const finalArgs = [...args];
-  try {
-    if (stdinCode !== null) {
-      const idx = finalArgs.indexOf('-');
-      if (idx >= 0) {
-        tmpFile = path.join(os.tmpdir(), `jlceda_ir_resolve_${process.pid}_${Date.now()}.js`);
-        fs.writeFileSync(tmpFile, stdinCode, 'utf8');
-        finalArgs[idx] = tmpFile.replace(/\\/g, '/');
-      }
-    }
-    if (cliArgsObj !== null) {
-      finalArgs.push('--args', JSON.stringify(cliArgsObj));
-    }
-
-    let raw = '';
-    try {
-      raw = execFileSync(cliPath, finalArgs, { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    } catch (err) {
-      raw = err?.stdout || '';
-    }
-    if (!raw || !raw.trim()) {
-      const escaped = finalArgs.map((s) => `'${String(s).replace(/'/g, "''")}'`).join(' ');
-      const psCmd = `& '${cliPath.replace(/'/g, "''")}' ${escaped} | Out-String`;
-      raw = execFileSync('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    }
-    const trimmed = raw.trim();
-    const jsonStart = trimmed.indexOf('{');
-    if (jsonStart < 0) throw new Error(`CLI returned non-JSON: ${trimmed.slice(0, 240)}`);
-    return JSON.parse(trimmed.slice(jsonStart));
-  } finally {
-    if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-  }
-}
+import { findCliExecutable, parseCliArgs, pickCliSession, readJsonFile, runCli } from './lib/cli.mjs';
 
 // ============================================================================
 // Live Read-Only Library & Symbol Geometry Collector (Runs inside JLCEDA CLI)
@@ -119,9 +46,12 @@ const safeCall = async (obj, method, ...args) => {
 };
 
 const reqs = (__CLI__ && __CLI__.args && __CLI__.args.requests) || [];
+const skipProject = Boolean(__CLI__ && __CLI__.args && __CLI__.args.noProject);
 const sysLib = await safeCall(eda.lib_LibrariesList, 'getSystemLibraryUuid');
 const personalLib = await safeCall(eda.lib_LibrariesList, 'getPersonalLibraryUuid');
-const projItems = (await safeCall(eda.lib_Device, 'search', '', 'project', undefined, undefined, 200, 1)) || [];
+const projItems = skipProject
+  ? []
+  : (await safeCall(eda.lib_Device, 'search', '', 'project', undefined, undefined, 200, 1)) || [];
 
 const resolved = {};
 const pendingBatch = [];
@@ -465,15 +395,11 @@ export function resolveDraftIr(draftIr, resolvedCatalog) {
   return { ir, warnings };
 }
 
-function readJsonFile(p) {
-  return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
-}
-
 function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   const inFile = opts.in || opts._[0];
   if (!inFile) {
-    throw new Error(`Usage: node scripts/ir-resolve.mjs --in <draft.ir.json> [--out <canonical.ir.json>] [--catalog <offline-catalog.json>]`);
+    throw new Error(`Usage: node scripts/ir-resolve.mjs --in <draft.ir.json> [--out <canonical.ir.json>] [--catalog <offline-catalog.json>] [--no-project]`);
   }
   const draftIr = readJsonFile(inFile);
 
@@ -482,14 +408,7 @@ function main() {
     resolvedCatalog = readJsonFile(opts.catalog);
   } else {
     const cliPath = findCliExecutable(opts.cli);
-    const sessRes = runCli(cliPath, ['session', 'list']);
-    if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
-      throw new Error(`No alive lceda-pro/easyeda-pro editor session found`);
-    }
-    const picked = opts.session
-      ? sessRes.value.find((s) => s.sessionId === opts.session)
-      : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
-    if (!picked) throw new Error(`Session not found: ${opts.session}`);
+    const picked = pickCliSession(cliPath, opts.session);
 
     const requests = (draftIr.components || []).map((c) => ({
       designator: c.designator,
@@ -503,7 +422,7 @@ function main() {
       cliPath,
       ['invoke', '--session', picked.sessionId, '--code-file', '-'],
       LIVE_RESOLVE_JS,
-      { requests },
+      { requests, noProject: Boolean(opts['no-project']) },
     );
     if (!invRes.ok || !invRes.value?.resolved) {
       throw new Error(`CLI library resolution failed: ${JSON.stringify(invRes)}`);

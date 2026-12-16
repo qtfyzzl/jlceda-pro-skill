@@ -19,9 +19,7 @@
  *     - Collinear/T-junction segments emitted as separate `SCH_SourcePrimitiveWire.add` calls so JLCEDA renders junctions.
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -31,13 +29,17 @@ import {
   solveOrientation,
   validateCircuitIr,
 } from './ir-core.mjs';
+import {
+  collectLiveSnapshot,
+  findCliExecutable,
+  parseCliArgs,
+  pickCliSession,
+  readJsonFile,
+  runCli,
+  SNAPSHOT_COLLECTOR_JS,
+} from './lib/cli.mjs';
 import { auditSnapshot } from './sch-electrical-audit.mjs';
 import { snapshotToIr } from './sch-to-ir.mjs';
-
-const DEFAULT_CLI_PATHS = [
-  'C:/Program Files/lceda-pro/lceda-pro.exe',
-  'C:/Program Files/easyeda-pro/easyeda-pro.exe',
-];
 
 const RESERVED_SOURCE_PROP_KEYS = new Set([
   'Symbol',
@@ -51,59 +53,13 @@ const RESERVED_SOURCE_PROP_KEYS = new Set([
   'Unique ID',
 ]);
 
-const SNAPSHOT_COLLECTOR_JS = `
-const safeCall = async (obj, method, ...args) => {
-  try {
-    if (!obj || typeof obj[method] !== 'function') return null;
-    return await obj[method](...args);
-  } catch {
-    return null;
-  }
-};
-const proj = await safeCall(eda.dmt_Project, 'getCurrentProjectInfo');
-const schs = (await safeCall(eda.dmt_Schematic, 'getAllSchematicsInfo')) || [];
-const pageInfo = await safeCall(eda.dmt_Schematic, 'getCurrentSchematicPageInfo');
-const netlistRaw = await safeCall(eda.sch_Netlist, 'getNetlist', 'JLCEDA');
-let netlist = null;
-if (typeof netlistRaw === 'string' && netlistRaw.trim().startsWith('{')) {
-  try { netlist = JSON.parse(netlistRaw); } catch {}
-} else if (netlistRaw && typeof netlistRaw === 'object') {
-  netlist = netlistRaw.components ? netlistRaw : (netlistRaw.value && netlistRaw.value.components ? netlistRaw.value : null);
-}
-const components = (await safeCall(eda.sch_PrimitiveComponent, 'getAll')) || [];
-const wires = (await safeCall(eda.sch_PrimitiveWire, 'getAll')) || [];
-const rects = (await safeCall(eda.sch_PrimitiveRectangle, 'getAll')) || [];
-const texts = (await safeCall(eda.sch_PrimitiveText, 'getAll')) || [];
-const polys = (await safeCall(eda.sch_PrimitivePolygon, 'getAll')) || [];
-
-const schName = (pageInfo && pageInfo.parentSchematicName) || (schs[0] && schs[0].name);
-const pageName = (pageInfo && pageInfo.name) || (schs[0] && schs[0].page && schs[0].page[0] && schs[0].page[0].name);
-
-const pinGeoms = {};
-for (const c of components) {
-  if (c.componentType !== 'part') continue;
-  let geomArr = null;
-  if (proj && schName && pageName) {
-    const g = await safeCall(eda.sch_SourcePin, 'getGeometry', {
-      projectId: proj.uuid,
-      schematicName: schName,
-      pageName,
-      primitiveId: c.primitiveId,
-    });
-    if (Array.isArray(g) && g.length > 0) geomArr = g;
-    else if (g && g.ok && Array.isArray(g.value) && g.value.length > 0) geomArr = g.value;
-  }
-  if (geomArr) pinGeoms[c.primitiveId] = geomArr;
-}
-return { proj, schs, pageInfo, netlist, components, wires, rects, polys, texts, pinGeoms };
-`;
-
 const APPLY_EXECUTOR_JS = `
 const plan = __CLI__.args.plan;
 const id = plan.identity;
 const results = {
   removedWires: 0,
   removedNetFlags: 0,
+  removedParts: [],
   addedParts: [],
   replacedParts: [],
   updatedParts: [],
@@ -122,7 +78,7 @@ const checkRes = (tag, res) => {
   return true;
 };
 
-// 1. Wipe old wires & netflags strictly inside dirty blocks
+// 1. Wipe old wires, netflags & orphan parts strictly scoped to dirty blocks
 for (const wid of plan.ops.removeWires) {
   const r = await eda.sch_SourcePrimitiveWire.remove({ ...id, primitiveId: wid });
   if (checkRes('removeWire:' + wid, r)) results.removedWires++;
@@ -130,6 +86,10 @@ for (const wid of plan.ops.removeWires) {
 for (const fid of plan.ops.removeNetFlags) {
   const r = await eda.sch_SourcePrimitiveComponent.removeNetFlag({ ...id, primitiveId: fid });
   if (checkRes('removeNetFlag:' + fid, r)) results.removedNetFlags++;
+}
+for (const op of plan.ops.removeParts) {
+  const r = await eda.sch_SourcePrimitiveComponent.remove({ ...id, primitiveId: op.primitiveId });
+  if (checkRes('removePart:' + op.designator, r)) results.removedParts.push(op.designator);
 }
 
 // 2. Add / Replace / Update parts in place (preserving Unique ID gge<N> for PCB!)
@@ -231,76 +191,6 @@ if (typeof eda.sch_Document?.waitForAllDocsConsistent === 'function') {
 return results;
 `;
 
-function parseCliArgs(argv) {
-  const opts = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) {
-      opts._.push(a);
-      continue;
-    }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) opts[key] = true;
-    else {
-      opts[key] = next;
-      i++;
-    }
-  }
-  return opts;
-}
-
-function readJsonFile(p) {
-  return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
-}
-
-function findCliExecutable(explicitPath) {
-  if (explicitPath) return explicitPath;
-  for (const p of DEFAULT_CLI_PATHS) {
-    if (fs.existsSync(p)) return p;
-  }
-  return DEFAULT_CLI_PATHS[0];
-}
-
-function runCli(cliPath, args, stdinCode = null, cliArgsObj = null) {
-  let tmpFile = null;
-  const finalArgs = [...args];
-  try {
-    if (stdinCode !== null) {
-      const idx = finalArgs.indexOf('-');
-      if (idx >= 0) {
-        tmpFile = path.join(os.tmpdir(), `jlceda_ir_apply_${process.pid}_${Date.now()}.js`);
-        fs.writeFileSync(tmpFile, stdinCode, 'utf8');
-        finalArgs[idx] = tmpFile.replace(/\\/g, '/');
-      }
-    }
-    if (cliArgsObj !== null) {
-      finalArgs.push('--args', JSON.stringify(cliArgsObj));
-    }
-    let raw = '';
-    try {
-      raw = execFileSync(cliPath, finalArgs, { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    } catch (err) {
-      raw = err?.stdout || '';
-    }
-    if (!raw || !raw.trim()) {
-      const escaped = finalArgs.map((s) => `'${String(s).replace(/'/g, "''")}'`).join(' ');
-      const psCmd = `& '${cliPath.replace(/'/g, "''")}' ${escaped} | Out-String`;
-      raw = execFileSync('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    }
-    const trimmed = raw.trim();
-    const jsonStart = trimmed.indexOf('{');
-    if (jsonStart < 0) throw new Error(`CLI returned non-JSON: ${trimmed.slice(0, 240)}`);
-    return JSON.parse(trimmed.slice(jsonStart));
-  } finally {
-    if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-  }
-}
-
 // ============================================================================
 // Geometry & Block Routing Helpers
 // ============================================================================
@@ -313,6 +203,16 @@ function isPtInBBox(x, y, bbox, pad = 15) {
   if (!bbox || bbox.length < 4) return false;
   const [minX, minY, maxX, maxY] = bbox;
   return x >= minX - pad && x <= maxX + pad && y >= minY - pad && y <= maxY + pad;
+}
+
+function doesSegIntersectBBox(x1, y1, x2, y2, bbox, pad = 15) {
+  if (!bbox || bbox.length < 4) return false;
+  const [minX, minY, maxX, maxY] = bbox;
+  const sMinX = Math.min(x1, x2);
+  const sMaxX = Math.max(x1, x2);
+  const sMinY = Math.min(y1, y2);
+  const sMaxY = Math.max(y1, y2);
+  return sMaxX >= minX - pad && sMinX <= maxX + pad && sMaxY >= minY - pad && sMinY <= maxY + pad;
 }
 
 function sanitizeSourceProps(existingProps, newValue) {
@@ -532,6 +432,7 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
   const ops = {
     removeWires: [],
     removeNetFlags: [],
+    removeParts: [],
     replaceParts: [],
     updateParts: [],
     addParts: [],
@@ -540,39 +441,76 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
     setNoConnects: [],
   };
 
-  // 3. Assign missing block bboxes & auto-grid component positions inside dirty blocks
+  // Detect orphan canvas parts (removed from IR) inside dirty blocks or during full-sheet compile
+  const targetDesSet = new Set((canonicalIr.components || []).map((c) => c.designator));
+  const dirtyPinCoordsForWireCleanup = new Set();
+  const ptKey = (x, y) => `${Math.round(x * 100) / 100},${Math.round(y * 100) / 100}`;
+
+  for (const livePart of liveParts) {
+    if (!livePart.designator) continue;
+    const isOrphan = !targetDesSet.has(livePart.designator);
+    const inDirtyBlock = dirtyBlocks.some((b) => isPtInBBox(livePart.x, livePart.y, b.bbox, 15));
+    const shouldPrune = isOrphan && (inDirtyBlock || !blockFilter);
+    if (shouldPrune) {
+      ops.removeParts.push({ designator: livePart.designator, primitiveId: livePart.primitiveId });
+      for (const gp of liveSnapshot?.pinGeoms?.[livePart.primitiveId] || []) {
+        dirtyPinCoordsForWireCleanup.add(ptKey(gp.x, gp.y));
+      }
+    }
+  }
+
+  // 3. Assign missing block bboxes & bbox-aware auto-layout inside dirty blocks
   const placedAbsPins = new Map(); // "DES#NUM" -> { x, y, side, blockId }
+  const placementWarnings = [];
 
   dirtyBlocks.forEach((block, bIdx) => {
     const bbox = block.bbox || [80 + (bIdx % 3) * 520, 240 + Math.floor(bIdx / 3) * 420, 560 + (bIdx % 3) * 520, 620 + Math.floor(bIdx / 3) * 420];
     block._resolvedBBox = bbox;
 
-    // Collect old wires & netflags strictly inside this dirty block's bbox for clean redraw
+    const blockComps = canonicalIr.components.filter((c) => c.blockId === block.id);
+    for (const comp of blockComps) {
+      const existing = existingByDes.get(comp.designator);
+      if (existing && liveSnapshot?.pinGeoms?.[existing.primitiveId]) {
+        for (const gp of liveSnapshot.pinGeoms[existing.primitiveId]) {
+          dirtyPinCoordsForWireCleanup.add(ptKey(gp.x, gp.y));
+        }
+      }
+    }
+
+    // Remove wires that touch/cross the dirty block bbox OR connect to dirty/removed component pins
     for (const w of liveSnapshot?.wires || []) {
       const line = w.line || [];
-      let inside = line.length >= 4;
-      for (let i = 0; i + 1 < line.length; i += 2) {
-        if (!isPtInBBox(line[i], line[i + 1], bbox, 15)) {
-          inside = false;
+      let touchesDirty = false;
+      for (let i = 0; i + 3 < line.length; i += 4) {
+        if (
+          doesSegIntersectBBox(line[i], line[i + 1], line[i + 2], line[i + 3], bbox, 15) ||
+          dirtyPinCoordsForWireCleanup.has(ptKey(line[i], line[i + 1])) ||
+          dirtyPinCoordsForWireCleanup.has(ptKey(line[i + 2], line[i + 3]))
+        ) {
+          touchesDirty = true;
           break;
         }
       }
-      if (inside && !ops.removeWires.includes(w.primitiveId)) {
+      if (touchesDirty && !ops.removeWires.includes(w.primitiveId)) {
         ops.removeWires.push(w.primitiveId);
       }
     }
     for (const nf of (liveSnapshot?.components || []).filter((c) => c.componentType === 'netflag')) {
-      if (isPtInBBox(nf.x, nf.y, bbox, 15) && !ops.removeNetFlags.includes(nf.primitiveId)) {
+      if ((isPtInBBox(nf.x, nf.y, bbox, 15) || dirtyPinCoordsForWireCleanup.has(ptKey(nf.x, nf.y))) && !ops.removeNetFlags.includes(nf.primitiveId)) {
         ops.removeNetFlags.push(nf.primitiveId);
       }
     }
 
-    const blockComps = canonicalIr.components.filter((c) => c.blockId === block.id);
     let autoCursorX = snap10(bbox[0] + 90);
     let autoCursorY = snap10(bbox[3] - 90);
+    let rowMaxH = 100;
 
     for (const comp of blockComps) {
       const existing = existingByDes.get(comp.designator);
+      const fb = comp.geometry?.fullBBox || comp.geometry?.bodyBBox;
+      const compW = fb ? Math.max(80, snap10(fb.maxX - fb.minX + 50)) : 140;
+      const compH = fb ? Math.max(80, snap10(fb.maxY - fb.minY + 50)) : 120;
+
       let x;
       let y;
       if (comp.pos && Number.isFinite(comp.pos.x) && Number.isFinite(comp.pos.y)) {
@@ -582,13 +520,15 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
         x = existing.x;
         y = existing.y;
       } else {
-        x = autoCursorX;
-        y = autoCursorY;
-        autoCursorX += 140;
-        if (autoCursorX > bbox[2] - 80) {
+        if (autoCursorX + compW / 2 > bbox[2] - 40) {
           autoCursorX = snap10(bbox[0] + 90);
-          autoCursorY -= 120;
+          autoCursorY -= snap10(rowMaxH);
+          rowMaxH = 100;
         }
+        x = snap10(autoCursorX + compW / 2 - 40);
+        y = autoCursorY;
+        autoCursorX += compW;
+        rowMaxH = Math.max(rowMaxH, compH);
       }
 
       // Resolve deterministic rotation
@@ -758,6 +698,27 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
     }
   }
 
+  // 6. Validate placementHint.maxDistGrid constraints inside dirty blocks
+  for (const comp of canonicalIr.components || []) {
+    if (!comp.placementHint?.near || !Number.isFinite(comp.placementHint?.maxDistGrid)) continue;
+    const targetRef = comp.placementHint.near;
+    let targetPt = null;
+    if (targetRef.includes('.')) {
+      const p = parsePinRef(targetRef, false);
+      if (p.isCanonical) targetPt = placedAbsPins.get(`${p.designator}#${p.pinNumber}`);
+    }
+    const compPinEntry = [...placedAbsPins.entries()].find(([k]) => k.startsWith(`${comp.designator}#`));
+    const compPt = compPinEntry ? compPinEntry[1] : null;
+    if (targetPt && compPt) {
+      const dist = Math.hypot(compPt.x - targetPt.x, compPt.y - targetPt.y);
+      if (dist > comp.placementHint.maxDistGrid) {
+        placementWarnings.push(
+          `WARN_PLACEMENT_DIST: ${comp.designator} is ${Math.round(dist)} units from ${targetRef} (maxDistGrid=${comp.placementHint.maxDistGrid})`,
+        );
+      }
+    }
+  }
+
   const projId = liveSnapshot?.proj?.uuid || 'offline-proj';
   const schName =
     canonicalIr.meta?.schematicName ||
@@ -776,9 +737,11 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
     dirtyBlocks: dirtyBlocks.map((b) => b.id),
     targetDigests,
     existingDesToPrimId,
+    placementWarnings,
     opsCounts: {
       removeWires: ops.removeWires.length,
       removeNetFlags: ops.removeNetFlags.length,
+      removeParts: ops.removeParts.length,
       addParts: ops.addParts.length,
       replaceParts: ops.replaceParts.length,
       updateParts: ops.updateParts.length,
@@ -815,21 +778,10 @@ function main() {
     if (isApply) throw new Error(`Cannot use --apply with offline --snapshot`);
     liveSnapshot = readJsonFile(opts.snapshot);
   } else {
-    cliPath = findCliExecutable(opts.cli);
-    const sessRes = runCli(cliPath, ['session', 'list']);
-    if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
-      throw new Error(`No alive lceda-pro/easyeda-pro session found`);
-    }
-    pickedSession = opts.session
-      ? sessRes.value.find((s) => s.sessionId === opts.session)
-      : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
-    if (!pickedSession) throw new Error(`Session not found: ${opts.session}`);
-
-    const snapRes = runCli(cliPath, ['invoke', '--session', pickedSession.sessionId, '--code-file', '-'], SNAPSHOT_COLLECTOR_JS);
-    if (!snapRes.ok || !snapRes.value) {
-      throw new Error(`Failed to collect live schematic snapshot: ${JSON.stringify(snapRes)}`);
-    }
-    liveSnapshot = snapRes.value;
+    const res = collectLiveSnapshot(opts);
+    cliPath = res.cliPath;
+    pickedSession = res.session;
+    liveSnapshot = res.snapshot;
   }
 
   const plan = compileIrPlan(canonicalIr, liveSnapshot, lockData, {
@@ -849,6 +801,7 @@ function main() {
           unchangedBlocks: plan.unchangedBlocks,
           dirtyBlocks: plan.dirtyBlocks,
           opsCounts: plan.opsCounts,
+          ...(plan.placementWarnings?.length ? { placementWarnings: plan.placementWarnings } : {}),
           ...(opts.verbose ? { ops: plan.ops } : {}),
         },
         null,

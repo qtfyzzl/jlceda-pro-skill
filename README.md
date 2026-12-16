@@ -70,20 +70,21 @@
 | [references/lceda-cli-and-eprj3.md](references/lceda-cli-and-eprj3.md) | 官方 CLI 与 `.eprj3`/`Source API` 调理规范：PowerShell 输出捕获、渐进式文档发现、等待屏障与回退策略 |
 | [references/ir-architecture-and-roadmap.md](references/ir-architecture-and-roadmap.md) | 声明式 Circuit IR v1 六大架构契约（双键引脚、朝向反解、混合块级 Diff、SSOT 漂移门禁、Critic 熔断）与三阶段路线图 |
 | [schemas/circuit-ir.v1.schema.json](schemas/circuit-ir.v1.schema.json) | Circuit IR v1 形式化 JSON Schema 定义 |
-| [scripts/ir-core.mjs](scripts/ir-core.mjs) / [scripts/ir-resolve.mjs](scripts/ir-resolve.mjs) / [scripts/ir-apply-sch.mjs](scripts/ir-apply-sch.mjs) / [scripts/sch-to-ir.mjs](scripts/sch-to-ir.mjs) | IR 核心校验/朝向反解引擎、草稿库几何解析器、块级增量正向编译器（支持 `--dry-run` / `--apply`），以及画布只读反向提取器（`sch2ir`） |
+| [scripts/ir-core.mjs](scripts/ir-core.mjs) / [scripts/ir-resolve.mjs](scripts/ir-resolve.mjs) / [scripts/ir-apply-sch.mjs](scripts/ir-apply-sch.mjs) / [scripts/sch-to-ir.mjs](scripts/sch-to-ir.mjs) / [scripts/ir-critic-loop.mjs](scripts/ir-critic-loop.mjs) | IR 核心校验/朝向反解引擎、草稿库几何解析器、块级增量正向编译器（`--dry-run` / `--apply`）、反向提取器（`sch2ir`）与 Critic 防震荡闭环驱动器 |
+| [scripts/lib/cli.mjs](scripts/lib/cli.mjs) | 共享 CLI 调用、PowerShell 输出兼容与零改图只读快照采集模块 |
 | [scripts/sch-electrical-audit.mjs](scripts/sch-electrical-audit.mjs) | 零修改只读电气与电源策略审计脚本（`[E01–E11]`、百分制门禁、`fix:` 建议）及 7 项离线计算器（`calc`） |
-| [eval/cases.json](eval/cases.json) / [eval/run-eval.mjs](eval/run-eval.mjs) | 离线回归评测集与一键验证脚本（`npm test`） |
+| [eval/cases.json](eval/cases.json) / [eval/run-eval.mjs](eval/run-eval.mjs) | 离线回归评测集（32 项）与一键验证脚本（`npm test`） |
 
 ---
 
 ## 安装与使用
 
-### 1. AI 智能体一键安装指令（推荐 · 直接复制发给 AI）
+### 1. AI 智能体一键安装与配置指令（推荐 · 直接复制发给 AI）
 
-将下方整段指令直接复制发送给 **Antigravity、Claude Code、Codex、Cursor 或 OpenCode** 等支持 Agent Skills 的智能体，即可自动完成安装、目录校验、13 项离线回归自检与本机嘉立创 EDA 只读探测（代码块右上角可一键复制）：
+将下方整段指令直接复制发送给 **Antigravity、Claude Code、Codex、Cursor 或 OpenCode** 等支持 Agent Skills 的智能体，即可自动完成安装、目录校验、32 项离线回归自检与本机嘉立创 EDA 只读探测（代码块右上角可一键复制）：
 
 ```text
-请帮我安装并自检 jlceda-pro（嘉立创EDA专业版 AI Skill），严格按以下步骤执行：
+请帮我安装、配置并自检 jlceda-pro（嘉立创EDA专业版 AI Skill），严格按以下步骤执行：
 
 1. 确定安装目标目录（确保 SKILL.md 直接位于该目录根部，禁止多套一层子目录）：
    - Antigravity：~/.gemini/config/skills/jlceda-pro（Windows：%USERPROFILE%\.gemini\config\skills\jlceda-pro）
@@ -96,29 +97,46 @@
    - 若目标目录已存在：若它是 https://github.com/qtfyzzl/jlceda-pro-skill.git 的干净克隆，执行 git pull --ff-only 更新；若含本地修改或为非 Git 目录，请先提示我确认或备份，严禁静默覆盖删除已有文件。
    - 若本机有 git：执行 git clone https://github.com/qtfyzzl/jlceda-pro-skill.git "<目标目录>"
    - 若本机无 git：从 https://github.com/qtfyzzl/jlceda-pro-skill/archive/refs/heads/main.zip 下载 ZIP 到系统临时目录并解压，将解压出的文件夹重命名为 jlceda-pro 放入对应 skills 目录，随后清理临时文件。
-     - 结构硬校验：确认 <目标目录>/SKILL.md、<目标目录>/references/、<目标目录>/schemas/、<目标目录>/scripts/sch-electrical-audit.mjs、<目标目录>/eval/run-eval.mjs 均直接存在。
+   - 结构硬校验：确认 <目标目录>/SKILL.md、<目标目录>/references/、<目标目录>/schemas/、<目标目录>/scripts/lib/cli.mjs、<目标目录>/scripts/sch-electrical-audit.mjs、<目标目录>/eval/run-eval.mjs 均直接存在。
 
 3. 离线回归门禁自检（必须全部通过）：
    - 检查 node -v 确认 Node.js >= 18.0.0；
-   - 在 <目标目录> 下依次运行：
+   - 在 <目标目录> 下运行：
      npm test
-   - 确认输出 "0 failed"（全部回归测试 PASS）且退出码为 0。
+   - 确认输出 "0 failed"（32 passed, 0 failed）且退出码为 0。
 
-4. 本机嘉立创EDA专业版只读探测（严禁关闭、重启或修改任何已打开的 EDA 窗口）：
+4. 本机嘉立创EDA专业版免配置探测（无需安装扩展，严禁关闭、重启或修改任何已打开的 EDA 窗口）：
    - 探测本机安装的国内版 lceda-pro 或国际版 easyeda-pro 可执行文件（如 Windows 默认 "C:/Program Files/lceda-pro/lceda-pro.exe" 或 "C:/Program Files/easyeda-pro/easyeda-pro.exe"，以及 PATH / 注册表 / macOS / Linux 常见安装位置）。
-   - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（注意：优先从 `doctor` 返回的 `value.bridgeVersion` 读取版本号，命令行参数以当前客户端 `--help` 为准；在 Windows PowerShell 中调用 GUI 可执行文件须接 `| Out-String` 捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
+   - 若找到客户端，仅以只读方式执行 `doctor` 与 `session list`（从 `doctor` 返回的 `value.bridgeVersion` 读取版本号，命令行参数以当前客户端 `--help` 为准；在 Windows PowerShell 中调用 GUI 可执行文件须接 `| Out-String` 捕获 stdout；严禁对 `origin: "user"` 会话调用 close / abort / stop）。
 
 5. 最后按清单向我汇报：
-   - Skill 实际安装路径与离线回归测试结果；
-   - 检测到的嘉立创EDA发行版（lceda-pro / easyeda-pro）、可执行文件路径、bridgeVersion 版本号，以及当前已连接的活跃工程会话标题（若客户端未启动请提示我打开）。
+   - Skill 实际安装路径与 32 项回归测试结果；
+   - 检测到的嘉立创EDA发行版（lceda-pro / easyeda-pro）、可执行文件路径、bridgeVersion 版本号、是否已在 PATH 中，以及当前已连接的活跃工程会话标题（若客户端未启动请提示我打开）。
 ```
 
-### 2. 环境依赖
-- **Node.js `v18+`**（零第三方依赖，直接运行审计脚本与回归测试）
-- **嘉立创 EDA 专业版桌面端**（内置 CLI 需客户端支持命令行模式，如 `v4.1.70+`；具体支持接口以本机 `doc api` 实时探测为准）
+### 2. 详细配置说明：嘉立创 EDA 需要配置吗？
 
-### 3. 手动安装为 Agent Skill
-- **方式 A（Git 克隆安装）**：
+**结论：使用官方内置 CLI 主通道时，嘉立创 EDA 客户端本身完全不需要任何额外配置（免插件、免改端口、开箱即用）。**
+
+| 通道类型 | 嘉立创 EDA 客户端侧配置 | AI IDE / 本机侧配置 | 适用场景 |
+| :--- | :--- | :--- | :--- |
+| **主通道：官方内置 CLI（推荐）** | **无需任何配置**（只要版本 `≥ v4.1.70`，推荐 `v4.1.128+`，正常打开并登录即可，无需装扩展） | 将本仓库放到对应 `skills/jlceda-pro` 目录即可；需 `Node.js ≥ 18`（可选把安装目录加入系统 `PATH` 以便直接输入 `lceda-pro`） | 日常原理图/PCB 设计、只读审计、IR 增量编译与回归检查 |
+| **备选通道：MCP 网关（`jlc-eda-mcp`）** | **仅走 MCP 时需要**：在嘉立创 EDA「高级 → 扩展管理器」安装 `run-api-gateway.eext` 并保持启用 | 在 AI IDE 的 `mcp_config.json` 中配置 `jlc-eda-mcp` 服务（会自动监听 `127.0.0.1:49620-49629` 与扩展握手） | 需要通过原生 MCP Tool（而非终端 CLI）直接调用单条 API 时 |
+
+**完整配置步骤（仅需 2 分钟）**：
+1. **确认基础软件**：安装 `Node.js v18+` 与嘉立创 EDA 专业版（`v4.1.70+`）。打开嘉立创 EDA 并登录你的账号，打开目标工程。
+2. **安装 Skill**：使用上方第 1 节的一键指令发给 AI，或手动执行 `git clone` 放到 `~/.gemini/config/skills/jlceda-pro`（Antigravity）/ `~/.claude/skills/jlceda-pro`（Claude Code）。
+3. **验证连通（免改任何设置）**：在 Skill 目录下运行只读体检，确认本机 CLI 通道正常打通：
+   ```powershell
+   # 1. 离线回归自检（应输出 32 passed, 0 failed）
+   npm test
+
+   # 2. 对当前打开的嘉立创 EDA 原理图执行零修改只读审计
+   node scripts/sch-electrical-audit.mjs
+   ```
+
+### 3. 手动安装与下载方式
+- **方式 A（Git 克隆安装，推荐）**：
   - **Antigravity**：
     ```bash
     git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.gemini/config/skills/jlceda-pro
@@ -127,8 +145,9 @@
     ```bash
     git clone https://github.com/qtfyzzl/jlceda-pro-skill.git ~/.claude/skills/jlceda-pro
     ```
-- **方式 B（GitHub Release 压缩包）**：
-  从本仓库 Releases 下载最新 `jlceda-pro-skill.zip`，解压后的 `jlceda-pro/` 目录直接放入上述 `skills/` 目录即可。
+  - **更新到最新版**：进入安装目录运行 `git pull --ff-only`。
+- **方式 B（GitHub 源码包直接下载，免 Git）**：
+  下载 [main.zip](https://github.com/qtfyzzl/jlceda-pro-skill/archive/refs/heads/main.zip) 解压后，将文件夹重命名为 `jlceda-pro` 并放入上述 `skills/` 目录（确保 `SKILL.md` 直接位于 `jlceda-pro/SKILL.md` 下）；打 `v*` 标签发布后也可从 Releases 下载 `jlceda-pro-skill.zip`。
 
 > 若配合官方 CLI 自动探测脚本使用，建议保留 `%USERPROFILE%\.claude\skills\easyeda-cli\scripts\detect-easyeda-cli.ps1`（Windows）。
 
@@ -152,7 +171,7 @@ node scripts/ir-apply-sch.mjs --in project.ir.json --lock project.ir.lock.json -
 # 5. [IR 反向流] 手动改图后从当前打开的原理图只读回写同步 IR 与块级漂移锁
 node scripts/sch-to-ir.mjs --out project.ir.json --lock project.ir.lock.json
 
-# 6. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器 + 15 项 IR 全链路契约）
+# 6. 运行离线回归评测套件（验证 6 组电路快照 + 7 项模拟计算器 + 19 项 IR 全链路与审计契约）
 npm test
 ```
 

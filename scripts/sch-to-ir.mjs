@@ -6,9 +6,8 @@
  * - Zero canvas mutation (`origin: "user"` session safe)
  */
 
-import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -18,135 +17,7 @@ import {
   inferSideFromOffset,
   validateCircuitIr,
 } from './ir-core.mjs';
-
-const DEFAULT_CLI_PATHS = [
-  'C:/Program Files/lceda-pro/lceda-pro.exe',
-  'C:/Program Files/easyeda-pro/easyeda-pro.exe',
-];
-
-const INVOKE_COLLECTOR_JS = `
-const safeCall = async (obj, method, ...args) => {
-  try {
-    if (!obj || typeof obj[method] !== 'function') return null;
-    return await obj[method](...args);
-  } catch {
-    return null;
-  }
-};
-const proj = await safeCall(eda.dmt_Project, 'getCurrentProjectInfo');
-const schs = (await safeCall(eda.dmt_Schematic, 'getAllSchematicsInfo')) || [];
-const pageInfo = await safeCall(eda.dmt_Schematic, 'getCurrentSchematicPageInfo');
-const netlistRaw = await safeCall(eda.sch_Netlist, 'getNetlist', 'JLCEDA');
-let netlist = null;
-if (typeof netlistRaw === 'string' && netlistRaw.trim().startsWith('{')) {
-  try { netlist = JSON.parse(netlistRaw); } catch {}
-} else if (netlistRaw && typeof netlistRaw === 'object') {
-  netlist = netlistRaw.components ? netlistRaw : (netlistRaw.value && netlistRaw.value.components ? netlistRaw.value : null);
-}
-const components = (await safeCall(eda.sch_PrimitiveComponent, 'getAll')) || [];
-const wires = (await safeCall(eda.sch_PrimitiveWire, 'getAll')) || [];
-const rects = (await safeCall(eda.sch_PrimitiveRectangle, 'getAll')) || [];
-const texts = (await safeCall(eda.sch_PrimitiveText, 'getAll')) || [];
-
-const schName = (pageInfo && pageInfo.parentSchematicName) || (schs[0] && schs[0].name);
-const pageName = (pageInfo && pageInfo.name) || (schs[0] && schs[0].page && schs[0].page[0] && schs[0].page[0].name);
-
-const pinGeoms = {};
-for (const c of components) {
-  if (c.componentType !== 'part') continue;
-  let geomArr = null;
-  if (proj && schName && pageName) {
-    const g = await safeCall(eda.sch_SourcePin, 'getGeometry', {
-      projectId: proj.uuid,
-      schematicName: schName,
-      pageName,
-      primitiveId: c.primitiveId,
-    });
-    if (Array.isArray(g) && g.length > 0) geomArr = g;
-    else if (g && g.ok && Array.isArray(g.value) && g.value.length > 0) geomArr = g.value;
-  }
-  if (geomArr) {
-    pinGeoms[c.primitiveId] = geomArr;
-  } else {
-    const fb = await safeCall(eda.sch_PrimitiveComponent, 'getAllPinsByPrimitiveId', c.primitiveId);
-    if (Array.isArray(fb) && fb.length > 0) {
-      pinGeoms[c.primitiveId] = fb.map((p) => ({
-        pinId: p.primitiveId,
-        pinNumber: p.pinNumber,
-        pinName: p.pinName,
-        x: p.x,
-        y: p.y,
-        side: p.side || 'unknown',
-      }));
-    }
-  }
-}
-
-return { proj, pageInfo, netlist, components, wires, rects, texts, pinGeoms };
-`;
-
-function parseCliArgs(argv) {
-  const opts = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) {
-      opts._.push(a);
-      continue;
-    }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) opts[key] = true;
-    else {
-      opts[key] = next;
-      i++;
-    }
-  }
-  return opts;
-}
-
-function findCliExecutable(explicitPath) {
-  if (explicitPath) return explicitPath;
-  for (const p of DEFAULT_CLI_PATHS) {
-    if (fs.existsSync(p)) return p;
-  }
-  return DEFAULT_CLI_PATHS[0];
-}
-
-function runCli(cliPath, args, stdinCode = null) {
-  let tmpFile = null;
-  const finalArgs = [...args];
-  try {
-    if (stdinCode !== null) {
-      const idx = finalArgs.indexOf('-');
-      if (idx >= 0) {
-        tmpFile = path.join(os.tmpdir(), `jlceda_sch2ir_${process.pid}_${Date.now()}.js`);
-        fs.writeFileSync(tmpFile, stdinCode, 'utf8');
-        finalArgs[idx] = tmpFile.replace(/\\/g, '/');
-      }
-    }
-    let raw = '';
-    try {
-      raw = execFileSync(cliPath, finalArgs, { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    } catch (err) {
-      raw = err?.stdout || '';
-    }
-    if (!raw || !raw.trim()) {
-      const escaped = finalArgs.map((s) => `'${String(s).replace(/'/g, "''")}'`).join(' ');
-      const psCmd = `& '${cliPath.replace(/'/g, "''")}' ${escaped} | Out-String`;
-      raw = execFileSync('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    }
-    const trimmed = raw.trim();
-    const jsonStart = trimmed.indexOf('{');
-    if (jsonStart < 0) throw new Error(`CLI returned non-JSON: ${trimmed.slice(0, 240)}`);
-    return JSON.parse(trimmed.slice(jsonStart));
-  } finally {
-    if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-  }
-}
+import { collectLiveSnapshot, parseCliArgs, readJsonFile } from './lib/cli.mjs';
 
 function cleanTemplateStr(v) {
   const s = String(v || '').trim();
@@ -222,14 +93,24 @@ export function snapshotToIr(snapshot) {
   }
   uniqueBoxes.sort((a, b) => b.minY - a.minY || a.minX - b.minX);
 
-  const blocks = uniqueBoxes.map((b, idx) => {
+  const usedBlockIds = new Set();
+  const blocks = uniqueBoxes.map((b) => {
     const insideTexts = texts
       .filter((t) => t.x >= b.minX - 5 && t.x <= b.maxX + 5 && t.y >= b.minY - 5 && t.y <= b.maxY + 5)
       .sort((t1, t2) => (Number(t2.fontSize) || 10) - (Number(t1.fontSize) || 10));
-    const title = String(insideTexts[0]?.content || `Module_${idx + 1}`).split(/\r?\n/)[0].slice(0, 40);
+    const titleRaw = insideTexts[0]?.content ? String(insideTexts[0].content).split(/\r?\n/)[0].trim().slice(0, 40) : '';
+    const title = titleRaw || `Block_${b.minX}_${b.minY}`;
+    const normKey = titleRaw ? titleRaw.toLowerCase().replace(/\s+/g, ' ') : `${b.minX},${b.minY},${b.maxX},${b.maxY}`;
+    const baseId = `blk_${crypto.createHash('sha256').update(normKey).digest('hex').slice(0, 8)}`;
+    let blockId = baseId;
+    let suffix = 2;
+    while (usedBlockIds.has(blockId)) {
+      blockId = `${baseId}_${suffix++}`;
+    }
+    usedBlockIds.add(blockId);
     const { role, signalClass } = inferBlockRoleAndSignal(title);
     return {
-      id: `block_${idx + 1}`,
+      id: blockId,
       title,
       role,
       signalClass,
@@ -450,26 +331,7 @@ export function snapshotToIr(snapshot) {
 
 function main() {
   const opts = parseCliArgs(process.argv.slice(2));
-  let snapshot;
-  if (opts.snapshot) {
-    snapshot = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8').replace(/^\uFEFF/, ''));
-  } else {
-    const cliPath = findCliExecutable(opts.cli);
-    const sessRes = runCli(cliPath, ['session', 'list']);
-    if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
-      throw new Error(`No alive lceda-pro/easyeda-pro session found`);
-    }
-    const picked = opts.session
-      ? sessRes.value.find((s) => s.sessionId === opts.session)
-      : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
-    if (!picked) throw new Error(`Session not found: ${opts.session}`);
-
-    const invRes = runCli(cliPath, ['invoke', '--session', picked.sessionId, '--code-file', '-'], INVOKE_COLLECTOR_JS);
-    if (!invRes.ok || !invRes.value) {
-      throw new Error(`CLI invoke failed: ${JSON.stringify(invRes)}`);
-    }
-    snapshot = invRes.value;
-  }
+  const snapshot = opts.snapshot ? readJsonFile(opts.snapshot) : collectLiveSnapshot(opts).snapshot;
 
   const ir = snapshotToIr(snapshot);
   const digests = computeBlockDigests(ir);

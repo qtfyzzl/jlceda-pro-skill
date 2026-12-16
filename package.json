@@ -1,6 +1,6 @@
 {
   "name": "jlceda-pro-skill",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "description": "JLCEDA Pro / EasyEDA Pro AI Agent skill, power architecture strategy guide, and E01-E11 read-only electrical audit suite.",
@@ -11,8 +11,9 @@
     "ir:resolve": "node scripts/ir-resolve.mjs",
     "ir:apply": "node scripts/ir-apply-sch.mjs",
     "ir:validate": "node scripts/ir-core.mjs validate",
+    "ir:critic": "node scripts/ir-critic-loop.mjs",
     "eval": "node eval/run-eval.mjs",
-    "test": "node --check scripts/sch-electrical-audit.mjs && node --check scripts/ir-core.mjs && node --check scripts/ir-resolve.mjs && node --check scripts/ir-apply-sch.mjs && node --check scripts/sch-to-ir.mjs && node eval/run-eval.mjs"
+    "test": "node --check scripts/lib/cli.mjs && node --check scripts/sch-electrical-audit.mjs && node --check scripts/ir-core.mjs && node --check scripts/ir-resolve.mjs && node --check scripts/ir-apply-sch.mjs && node --check scripts/sch-to-ir.mjs && node --check scripts/ir-critic-loop.mjs && node eval/run-eval.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

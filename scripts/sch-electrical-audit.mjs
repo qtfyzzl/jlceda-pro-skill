@@ -6,95 +6,10 @@
  * - Offline mode (`calc`): deterministic calculations for LDO, Buck, Divider, I2C, LC damping, Crystal.
  */
 
-import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-
-const DEFAULT_CLI_PATHS = [
-  'C:/Program Files/lceda-pro/lceda-pro.exe',
-  'C:/Program Files/easyeda-pro/easyeda-pro.exe',
-];
-
-function parseCliArgs(argv) {
-  const opts = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) {
-      opts._.push(a);
-      continue;
-    }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) {
-      opts[key] = true;
-    } else {
-      opts[key] = next;
-      i++;
-    }
-  }
-  return opts;
-}
-
-function findCliExecutable(explicitPath) {
-  if (explicitPath) return explicitPath;
-  for (const p of DEFAULT_CLI_PATHS) {
-    if (fs.existsSync(p)) return p;
-  }
-  return DEFAULT_CLI_PATHS[0];
-}
-
-/**
- * Invoke lceda-pro CLI safely on Windows PowerShell or direct execution.
- * Avoids PowerShell's empty-stdout quirk on GUI binaries by falling back to `| Out-String`.
- */
-function runCli(cliPath, args, stdinCode = null) {
-  let tmpFile = null;
-  const finalArgs = [...args];
-  try {
-    if (stdinCode !== null) {
-      const idx = finalArgs.indexOf('-');
-      if (idx >= 0) {
-        tmpFile = path.join(os.tmpdir(), `jlceda_audit_${process.pid}_${Date.now()}.js`);
-        fs.writeFileSync(tmpFile, stdinCode, 'utf8');
-        finalArgs[idx] = tmpFile.replace(/\\/g, '/');
-      }
-    }
-
-    let raw = '';
-    try {
-      raw = execFileSync(cliPath, finalArgs, {
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    } catch (err) {
-      raw = err?.stdout || '';
-    }
-
-    if (!raw || !raw.trim()) {
-      const escapedArgs = finalArgs.map((s) => `'${String(s).replace(/'/g, "''")}'`).join(' ');
-      const psCmd = `& '${cliPath.replace(/'/g, "''")}' ${escapedArgs} | Out-String`;
-      raw = execFileSync('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    }
-
-    const trimmed = raw.trim();
-    const jsonStart = trimmed.indexOf('{');
-    if (jsonStart < 0) {
-      throw new Error(`CLI returned non-JSON output: ${trimmed.slice(0, 300)}`);
-    }
-    return JSON.parse(trimmed.slice(jsonStart));
-  } finally {
-    if (tmpFile && fs.existsSync(tmpFile)) {
-      fs.unlinkSync(tmpFile);
-    }
-  }
-}
+import { fileURLToPath } from 'node:url';
+import { collectLiveSnapshot, parseCliArgs, readJsonFile } from './lib/cli.mjs';
 
 // ============================================================================
 // Offline Analog / Power Calculators (`calc`)
@@ -290,73 +205,7 @@ function round(val, digits) {
   return Math.round(val * p) / p;
 }
 
-// ============================================================================
-// Live Schematic Snapshot Acquisition
-// ============================================================================
-
-const INVOKE_COLLECTOR_JS = `
-const safeCall = async (obj, method, ...args) => {
-  try {
-    if (!obj || typeof obj[method] !== 'function') return null;
-    return await obj[method](...args);
-  } catch {
-    return null;
-  }
-};
-const proj = await safeCall(eda.dmt_Project, 'getCurrentProjectInfo');
-const schs = (await safeCall(eda.dmt_Schematic, 'getAllSchematicsInfo')) || [];
-const pageInfo = await safeCall(eda.dmt_Schematic, 'getCurrentSchematicPageInfo');
-const netlistRaw = await safeCall(eda.sch_Netlist, 'getNetlist', 'JLCEDA');
-let netlist = null;
-if (typeof netlistRaw === 'string' && netlistRaw.trim().startsWith('{')) {
-  try { netlist = JSON.parse(netlistRaw); } catch {}
-} else if (netlistRaw && typeof netlistRaw === 'object') {
-  netlist = netlistRaw.components ? netlistRaw : (netlistRaw.value && netlistRaw.value.components ? netlistRaw.value : null);
-}
-const components = (await safeCall(eda.sch_PrimitiveComponent, 'getAll')) || [];
-const wires = (await safeCall(eda.sch_PrimitiveWire, 'getAll')) || [];
-const rects = (await safeCall(eda.sch_PrimitiveRectangle, 'getAll')) || [];
-const texts = (await safeCall(eda.sch_PrimitiveText, 'getAll')) || [];
-const polys = (await safeCall(eda.sch_PrimitivePolygon, 'getAll')) || [];
-
-const schName = (pageInfo && pageInfo.parentSchematicName) || (schs[0] && schs[0].name);
-const pageName = (pageInfo && pageInfo.name) || (schs[0] && schs[0].page && schs[0].page[0] && schs[0].page[0].name);
-
-const pinGeoms = {};
-for (const c of components) {
-  if (c.componentType !== 'part') continue;
-  let geomArr = null;
-  if (proj && schName && pageName) {
-    const g = await safeCall(eda.sch_SourcePin, 'getGeometry', {
-      projectId: proj.uuid,
-      schematicName: schName,
-      pageName,
-      primitiveId: c.primitiveId,
-    });
-    if (Array.isArray(g) && g.length > 0) geomArr = g;
-    else if (g && g.ok && Array.isArray(g.value) && g.value.length > 0) geomArr = g.value;
-  }
-  if (geomArr) {
-    pinGeoms[c.primitiveId] = geomArr;
-  } else {
-    const fb = await safeCall(eda.sch_PrimitiveComponent, 'getAllPinsByPrimitiveId', c.primitiveId);
-    if (Array.isArray(fb) && fb.length > 0) {
-      pinGeoms[c.primitiveId] = fb.map((p) => ({
-        pinId: p.primitiveId,
-        pinNumber: p.pinNumber,
-        pinName: p.pinName,
-        x: p.x,
-        y: p.y,
-        side: p.side || 'unknown',
-        length: p.pinLength || 0,
-        direction: p.pinType || 'Undefined',
-      }));
-    }
-  }
-}
-
-return { proj, pageInfo, netlist, components, wires, rects, polys, texts, pinGeoms };
-`;
+// Snapshot acquisition moved to shared scripts/lib/cli.mjs (`collectLiveSnapshot`)
 
 // ============================================================================
 // Parsing & Graph Helpers
@@ -383,11 +232,21 @@ function parseVoltageRating(props) {
   return null;
 }
 
-function inferRailVoltage(netName) {
+function inferRailVoltage(netName, powerSpecs = null) {
   if (!netName) return null;
   const n = netName.toUpperCase();
-  if (n === 'VBAT' || n.includes('3S')) return 12.6;
-  if (n.includes('SERVO')) return 6.4;
+  if (powerSpecs?.railVoltages && powerSpecs.railVoltages[netName] !== undefined) {
+    return Number(powerSpecs.railVoltages[netName]);
+  }
+  if (/^(VBAT|V_?BAT)$/.test(n)) {
+    if (Number.isFinite(Number(powerSpecs?.vbatMaxV))) return Number(powerSpecs.vbatMaxV);
+    return 12.6;
+  }
+  if (n.includes('1S')) return 4.2;
+  if (n.includes('2S')) return 8.4;
+  if (n.includes('3S')) return 12.6;
+  if (n.includes('4S')) return 16.8;
+  if (n.includes('SERVO')) return Number(powerSpecs?.vServoV || 6.4);
   if (n.includes('24V')) return 24;
   if (n.includes('12V')) return 12;
   if (n.includes('5V')) return 5.0;
@@ -400,8 +259,8 @@ function isGndNet(netName) {
   return /^(A|D|P)?GND$/i.test(String(netName || '').trim());
 }
 
-function isPositiveRail(netName) {
-  return inferRailVoltage(netName) !== null;
+function isPositiveRail(netName, powerSpecs = null) {
+  return inferRailVoltage(netName, powerSpecs) !== null;
 }
 
 function ptKey(x, y) {
@@ -536,6 +395,14 @@ function auditSnapshot(data, gateOpts = {}) {
   };
 
   const { proj, pageInfo, netlist, components, wires, rects, polys, texts, pinGeoms } = data;
+  const irDoc = gateOpts.ir || null;
+  const powerSpecs = { ...(irDoc?.meta?.powerSpecs || {}), ...(gateOpts.powerSpecs || {}) };
+  if (!Number.isFinite(Number(powerSpecs.vbatMaxV))) {
+    const allText = `${proj?.friendlyName || ''} ${components.map((c) => `${c.name || ''} ${c.otherProperty?.Description || ''}`).join(' ')}`.toUpperCase();
+    if (/\b1S\b|4\.2V|3\.7V/.test(allText)) powerSpecs.vbatMaxV = 4.2;
+    else if (/\b2S\b|8\.4V|7\.4V/.test(allText)) powerSpecs.vbatMaxV = 8.4;
+    else if (/\b4S\b|16\.8V|14\.8V/.test(allText)) powerSpecs.vbatMaxV = 16.8;
+  }
   const parts = components.filter((c) => c.componentType === 'part');
   const netFlags = components.filter((c) => c.componentType === 'netflag');
   const netPorts = components.filter((c) => c.componentType === 'netport');
@@ -1004,19 +871,25 @@ function auditSnapshot(data, gateOpts = {}) {
     }
   }
 
-  // 11B. Keyed Connector + High-Current Series P-MOSFET Thermal Bottleneck Check
-  const hasKeyedPowerConn = resolvedParts.some((p) => /XT60|XT30|XT90|TYPE-?C|USB-?C/i.test(`${p.name} ${p.footprintName} ${p.props.Description || ''}`));
-  const hasHighCurrentActuator = resolvedParts.some((p) => /SERVO|MOTOR|CR3525|10AWG/i.test(`${p.name} ${p.footprintName} ${p.props.Description || ''}`));
+  // 11B. Keyed Connector + High-Current Series P-MOSFET Thermal Bottleneck Check (parameterized)
+  const hasKeyedPowerConn =
+    Boolean(powerSpecs.keyedInput) ||
+    resolvedParts.some((p) => /XT30|XT60|XT90|TYPE-?C|USB-?C|KEYED|防呆/i.test(`${p.name} ${p.footprintName} ${p.props.Description || ''}`));
+  const hasHighCurrentActuator =
+    Number(powerSpecs.iActuatorMaxA || 0) >= 5 ||
+    resolvedParts.some((p) => /SERVO|MOTOR|ACTUATOR|HIGH[-_ ]?CURRENT|舵机|电机|CR3525|10AWG/i.test(`${p.name} ${p.footprintName} ${p.props.Description || ''}`)) ||
+    [...netToPins.keys()].some((n) => /SERVO|MOTOR|VMOT/i.test(n));
+  const estActuatorA = Number(powerSpecs.iActuatorMaxA || 20);
   for (const part of resolvedParts) {
     const sig = `${part.name} ${part.footprintName} ${part.props.Description || ''} ${part.props.Type || ''}`;
-    if (/^Q\d+/i.test(part.designator) && /P沟道|P-CH|PMOS|AOD4185|AO3401|SI2301|IRF9|P-MOS/i.test(sig)) {
+    if (/^Q\d+/i.test(part.designator) && /P沟道|P-CH|PMOS|P-MOS|AOD4|AO3401|SI2301|IRF9|FDS/i.test(sig)) {
       const onMainBus = part.pins.some((p) => /VBAT|VIN|MAIN/i.test(p.resolvedNet) || (p.resolvedNet.startsWith('$1N') && (netToPins.get(p.resolvedNet) || []).some((peer) => /^F\d+/i.test(peer.designator))));
       if (hasKeyedPowerConn && hasHighCurrentActuator && onMainBus) {
         push(
           'E11',
           'WARN',
           `${part.designator}(${part.name})`,
-          `策略与热耗提醒：主入口采用自带机械防反接的接口(如 XT60)，却在大电流舵机/电池主母线串联单管 P-MOS(${part.footprintName || 'TO-252'})；按 20A×13.5mΩ 估算稳态功耗 5.4W(热态>8W)极易过热烧毁。建议用 calc pmos-loss 核算，裁剪主路 P-MOS 或仅移至低电流逻辑支路`,
+          `策略与热耗提醒：主入口采用自带机械防反接的接口，却在大电流执行器/电池主母线(估算峰值 ${estActuatorA}A)串联单管 P-MOS(${part.footprintName || 'SMD'})；建议用 calc pmos-loss --i-load ${estActuatorA} 核实稳态/热态功耗，评估裁剪主路 P-MOS 或仅移至低电流逻辑支路`,
         );
       }
     }
@@ -1050,13 +923,13 @@ function auditSnapshot(data, gateOpts = {}) {
     for (const f of fuseParts) {
       const fsig = `${f.name} ${f.footprintName} ${f.props.Value || ''} ${f.props.Description || ''}`;
       const isPtc = /PTC|自恢复|1812L|1206L|0805L|MF-MSMF/i.test(fsig);
-      const onMainInput = f.pins.some((p) => p.resolvedNet.startsWith('$1N') && (netToPins.get(p.resolvedNet) || []).some((peer) => /XT60|Q\d+/i.test(`${peer.designator} ${resolvedParts.find((x) => x.designator === peer.designator)?.name || ''}`)));
+      const onMainInput = f.pins.some((p) => p.resolvedNet.startsWith('$1N') && (netToPins.get(p.resolvedNet) || []).some((peer) => /XT30|XT60|XT90|Q\d+/i.test(`${peer.designator} ${resolvedParts.find((x) => x.designator === peer.designator)?.name || ''}`)));
       if (!isPtc && onMainInput && /\b[1-5]A\b/i.test(fsig)) {
         push(
           'E11',
           'WARN',
           f.designator,
-          `大电流执行器主板的主输入保险丝(${f.name} / ${f.footprintName})出现小电流标识(≤5A)；若实物按此误插 3A 保险片将在舵机并发时瞬间熔断，请确认装机实配 20–30A 插片保险丝`,
+          `大电流执行器主板的主输入保险丝(${f.name} / ${f.footprintName})出现小电流标识(≤5A)；若实物按此误插小电流保险片将在并发峰值时熔断，请确认装机实配匹配峰值(如 ${Math.max(15, estActuatorA)}–30A)的保险丝`,
         );
       }
     }
@@ -1077,6 +950,31 @@ function auditSnapshot(data, gateOpts = {}) {
   );
   push('E11', 'INFO', 'BOMStrategy', `无源与分立器件共 ${discreteParts.length} 颗、约 ${uniqueSkus.size} 种规格料号（建议按立创基础库与阻容值收敛原则控制在最精简集合）`);
 
+  // 11F. IR placementHint.maxDistGrid check (when --ir is provided)
+  if (irDoc?.components?.length) {
+    for (const ic of irDoc.components) {
+      if (!ic.placementHint?.near || !Number.isFinite(ic.placementHint?.maxDistGrid)) continue;
+      const compPart = resolvedParts.find((p) => p.designator === ic.designator);
+      const [tDes, tPinToken] = String(ic.placementHint.near).split('.');
+      const targetPart = resolvedParts.find((p) => p.designator === tDes);
+      if (!compPart || !targetPart) continue;
+      const tNum = tPinToken?.includes('#') ? tPinToken.split('#')[1] : null;
+      const targetPin = tNum ? targetPart.pins.find((p) => String(p.pinNumber) === tNum) : targetPart.pins[0];
+      const compPin = compPart.pins[0];
+      if (targetPin && compPin) {
+        const dist = Math.hypot(compPin.x - targetPin.x, compPin.y - targetPin.y);
+        if (dist > ic.placementHint.maxDistGrid) {
+          push(
+            'E10',
+            'WARN',
+            `${ic.designator}->${ic.placementHint.near}`,
+            `布局距离超出 placementHint 约束：实测间距 ${round(dist, 1)} > maxDistGrid=${ic.placementHint.maxDistGrid}`,
+          );
+        }
+      }
+    }
+  }
+
   const counts = { ERROR: 0, WARN: 0, INFO: 0 };
   let totalDeduction = 0;
   for (const f of findings) {
@@ -1096,6 +994,7 @@ function auditSnapshot(data, gateOpts = {}) {
       passed,
       strict,
       minScore,
+      scoreGateApplied: minScore !== null,
       deduction: totalDeduction,
     },
     stats: {
@@ -1122,7 +1021,9 @@ function formatReport(report) {
   lines.push(`=== JLCEDA 原理图电气与电源策略审计报告 (E01–E11) ===`);
   lines.push(`工程: ${report.project} | 图页: ${report.page}`);
   lines.push(`图元: ${report.stats.parts} 器件, ${report.stats.netFlags} NetFlag, ${report.stats.netPorts} NetPort, ${report.stats.wires} 导线, ${report.stats.rects} 矩形, ${report.stats.texts} 文本`);
-  const gateTag = report.gate.passed ? 'PASS' : 'FAIL';
+  const gateTag = !report.gate.passed
+    ? 'FAIL'
+    : (report.gate.scoreGateApplied || report.gate.strict ? 'PASS' : 'PASS(仅校验ERROR=0，未设--min-score分数门槛)');
   const gateMeta = [
     `评分=${report.score}/100`,
     `门禁=${gateTag}`,
@@ -1162,28 +1063,10 @@ function main() {
   const gateOpts = {
     strict: Boolean(opts.strict),
     minScore: opts['min-score'] !== undefined ? numOpt(opts, 'min-score', 0) : null,
+    ir: opts.ir ? readJsonFile(opts.ir) : null,
   };
 
-  let snapshot;
-  if (opts.snapshot) {
-    snapshot = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8').replace(/^\uFEFF/, ''));
-  } else {
-    const cliPath = findCliExecutable(opts.cli);
-    const sessRes = runCli(cliPath, ['session', 'list']);
-    if (!sessRes.ok || !Array.isArray(sessRes.value) || sessRes.value.length === 0) {
-      throw new Error(`No alive lceda-pro/easyeda-pro editor session found: ${JSON.stringify(sessRes)}`);
-    }
-    const picked = opts.session
-      ? sessRes.value.find((s) => s.sessionId === opts.session)
-      : sessRes.value.find((s) => s.origin === 'user') || sessRes.value[0];
-    if (!picked) throw new Error(`Session not found: ${opts.session}`);
-
-    const invRes = runCli(cliPath, ['invoke', '--session', picked.sessionId, '--code-file', '-'], INVOKE_COLLECTOR_JS);
-    if (!invRes.ok || !invRes.value) {
-      throw new Error(`CLI invoke failed: ${JSON.stringify(invRes)}`);
-    }
-    snapshot = invRes.value;
-  }
+  const snapshot = opts.snapshot ? readJsonFile(opts.snapshot) : collectLiveSnapshot(opts).snapshot;
 
   const report = auditSnapshot(snapshot, gateOpts);
   if (opts.json) {
