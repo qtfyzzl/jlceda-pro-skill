@@ -89,7 +89,7 @@ metadata:
 
 ## 校验责任边界与强制审计门禁（严禁虚报“已可投产”）
 
-> **强制收尾动作**：每次原理图绘图、修改或转 PCB（`importChanges`）前，**必须运行** `node scripts/sch-electrical-audit.mjs`（正式交付推荐加 `--strict --min-score 90`），确认 `ERROR=0` 且逐条处理告警中的 `fix:` 修复建议；**禁止跳过审计直接宣称电路或 PCB 就绪**。
+> **强制收尾动作**：每次原理图绘图、修改或转 PCB（`importChanges`）前，**必须完成两项检查**：（1）运行 `node scripts/sch-electrical-audit.mjs`（正式交付推荐加 `--strict --min-score 90`），确认 `ERROR=0` 且逐条处理告警中的 `fix:` 修复建议；（2）按 [schematic-layout-style.md](references/schematic-layout-style.md) 第 5 节执行**文字排版生成后自检**，逐项核查网络标号、引脚文本与说明文本的**重叠、越界（含图幅边框与分区框）、可读性、对齐和间距**，对不符合项立即调整直至全部满足；**禁止跳过审计直接宣称电路或 PCB 就绪**。
 
 | 本地只读脚本已证明（有确定性证据） | 嘉立创 EDA 客户端仍必须复核（本地无证据） |
 | :--- | :--- |

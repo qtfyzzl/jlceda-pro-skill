@@ -53,7 +53,10 @@ const RESERVED_SOURCE_PROP_KEYS = new Set([
   'Unique ID',
 ]);
 
-const APPLY_EXECUTOR_JS = `
+// 1. Wipe old wires, netflags & orphan parts strictly scoped to dirty blocks
+// 2. Add / Replace / Update parts in place (preserving Unique ID gge<N> for PCB!)
+// 3. Read LIVE pin geometry for dirty-block parts so wire endpoints match 100%
+const APPLY_PARTS_JS = `
 const plan = __CLI__.args.plan;
 const id = plan.identity;
 const results = {
@@ -63,9 +66,8 @@ const results = {
   addedParts: [],
   replacedParts: [],
   updatedParts: [],
-  addedWires: 0,
-  addedNetFlags: 0,
-  setNoConnects: 0,
+  livePinGeoms: {},
+  desToPrimId: { ...(plan.existingDesToPrimId || {}) },
   errors: [],
 };
 
@@ -78,7 +80,6 @@ const checkRes = (tag, res) => {
   return true;
 };
 
-// 1. Wipe old wires, netflags & orphan parts strictly scoped to dirty blocks
 for (const wid of plan.ops.removeWires) {
   const r = await eda.sch_SourcePrimitiveWire.remove({ ...id, primitiveId: wid });
   if (checkRes('removeWire:' + wid, r)) results.removedWires++;
@@ -91,9 +92,6 @@ for (const op of plan.ops.removeParts) {
   const r = await eda.sch_SourcePrimitiveComponent.remove({ ...id, primitiveId: op.primitiveId });
   if (checkRes('removePart:' + op.designator, r)) results.removedParts.push(op.designator);
 }
-
-// 2. Add / Replace / Update parts in place (preserving Unique ID gge<N> for PCB!)
-const desToPrimId = { ...(plan.existingDesToPrimId || {}) };
 
 for (const op of plan.ops.replaceParts) {
   const r = await eda.sch_SourcePrimitiveComponent.replace({
@@ -134,12 +132,43 @@ for (const op of plan.ops.addParts) {
   });
   if (checkRes('addPart:' + op.designator, r)) {
     results.addedParts.push(op.designator);
-    if (r.value?.primitiveId) desToPrimId[op.designator] = r.value.primitiveId;
+    if (r.value?.primitiveId) results.desToPrimId[op.designator] = r.value.primitiveId;
   }
 }
 
-// 3. Add orthogonal wires (1 call per segment so T-junctions render junction dots) & upright NetFlags
-for (const w of plan.ops.addWires) {
+for (const des of plan.dirtyPartDesignators || []) {
+  const primId = results.desToPrimId[des];
+  if (!primId) continue;
+  const g = await eda.sch_SourcePin.getGeometry({ ...id, primitiveId: primId }).catch(() => null);
+  if (g && g.ok && Array.isArray(g.value)) {
+    results.livePinGeoms[des] = g.value;
+  }
+}
+
+return results;
+`;
+
+const APPLY_WIRES_JS = `
+const args = __CLI__.args;
+const id = args.identity;
+const desToPrimId = args.desToPrimId || {};
+const results = {
+  addedWires: 0,
+  addedNetFlags: 0,
+  setNoConnects: 0,
+  errors: [],
+};
+
+const checkRes = (tag, res) => {
+  if (!res || res.ok === false) {
+    const msg = res?.error ? JSON.stringify(res.error) : 'null response';
+    results.errors.push(tag + ': ' + msg);
+    return false;
+  }
+  return true;
+};
+
+for (const w of args.addWires || []) {
   const r = await eda.sch_SourcePrimitiveWire.add({
     ...id,
     line: w.line,
@@ -148,7 +177,7 @@ for (const w of plan.ops.addWires) {
   if (checkRes('addWire:' + (w.net || 'seg'), r)) results.addedWires++;
 }
 
-for (const nf of plan.ops.addNetFlags) {
+for (const nf of args.addNetFlags || []) {
   const r = await eda.sch_SourcePrimitiveComponent.addNetFlag({
     ...id,
     type: nf.type,
@@ -161,8 +190,7 @@ for (const nf of plan.ops.addNetFlags) {
   if (checkRes('addNetFlag:' + nf.net, r)) results.addedNetFlags++;
 }
 
-// 4. Mark explicit unconnected pins as No-Connect
-for (const nc of plan.ops.setNoConnects) {
+for (const nc of args.setNoConnects || []) {
   const primId = nc.primitiveId || desToPrimId[nc.designator];
   if (!primId) continue;
   const g = await eda.sch_SourcePin.getGeometry({ ...id, primitiveId: primId }).catch(() => null);
@@ -180,7 +208,6 @@ for (const nc of plan.ops.setNoConnects) {
   }
 }
 
-// 5. Dual async wait barriers (persist + canvas rebuild consistency)
 if (typeof eda.sch_SourceDocument?.waitForPersistReady === 'function') {
   await eda.sch_SourceDocument.waitForPersistReady({ projectId: id.projectId, timeoutMs: 60000 }).catch(() => null);
 }
@@ -266,72 +293,88 @@ function groundFlagType(netName) {
 function synthesizePowerOrGroundStub(pinAbs, netName, isGnd, occupiedNetByPt) {
   const { x: px, y: py, side } = pinAbs;
   const ptKey = (x, y) => `${x},${y}`;
+  const sampleLinePts = (x1, y1, x2, y2, skipStart = false) => {
+    const out = [];
+    const dx = Math.sign(x2 - x1) * 5;
+    const dy = Math.sign(y2 - y1) * 5;
+    const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) / 5;
+    for (let i = skipStart ? 1 : 0; i <= steps; i++) {
+      out.push([x1 + (dx ? i * dx : 0), y1 + (dy ? i * dy : 0)]);
+    }
+    return out;
+  };
   const hasConflict = (pts) =>
     pts.some(([x, y]) => {
       const owner = occupiedNetByPt.get(ptKey(x, y));
-      return owner !== undefined && owner !== netName;
+      return owner !== undefined;
     });
   const claim = (pts) => {
     for (const [x, y] of pts) occupiedNetByPt.set(ptKey(x, y), netName);
   };
 
-  for (let slot = 0; slot < 8; slot++) {
+  for (let slot = 0; slot < 12; slot++) {
     const reach = 20 + slot * 20;
     const wires = [];
     const flags = [];
-    const checkPts = [];
+    let checkPts = [];
 
     if (isGnd) {
       const fType = groundFlagType(netName);
       if (side === 'bottom') {
         const fy = py - reach;
-        checkPts.push([px, fy]);
+        checkPts = sampleLinePts(px, py, px, fy, true);
         if (hasConflict(checkPts)) continue;
         wires.push({ line: [px, py, px, fy] });
         flags.push({ type: fType, net: netName, x: px, y: fy, rotation: 0 });
       } else if (side === 'left' || side === 'right') {
-        const sx = side === 'left' ? px - reach : px + reach;
-        const fy = py - 10;
-        checkPts.push([sx, py], [sx, fy]);
+        // Pure horizontal stub avoids invading adjacent 10-unit pitch pins at py +/- 10
+        const sx = side === 'left' ? px - (reach + 10) : px + (reach + 10);
+        checkPts = sampleLinePts(px, py, sx, py, true);
         if (hasConflict(checkPts)) continue;
-        wires.push({ line: [px, py, sx, py] });
-        wires.push({ line: [sx, py, sx, fy] });
-        flags.push({ type: fType, net: netName, x: sx, y: fy, rotation: 0 });
+        wires.push({ line: [px, py, sx, py], net: netName });
+        flags.push({ type: fType, net: netName, x: sx, y: py, rotation: 0 });
       } else {
         const sy = py + 15 + slot * 10;
         const sx = px + reach;
         const fy = sy - 10;
-        checkPts.push([px, sy], [sx, sy], [sx, fy]);
+        checkPts = [
+          ...sampleLinePts(px, py, px, sy, true),
+          ...sampleLinePts(px, sy, sx, sy, false),
+          ...sampleLinePts(sx, sy, sx, fy, false),
+        ];
         if (hasConflict(checkPts)) continue;
-        wires.push({ line: [px, py, px, sy] });
-        wires.push({ line: [px, sy, sx, sy] });
-        wires.push({ line: [sx, sy, sx, fy] });
+        wires.push({ line: [px, py, px, sy], net: netName });
+        wires.push({ line: [px, sy, sx, sy], net: netName });
+        wires.push({ line: [sx, sy, sx, fy], net: netName });
         flags.push({ type: fType, net: netName, x: sx, y: fy, rotation: 0 });
       }
     } else {
       if (side === 'top') {
         const fy = py + reach;
-        checkPts.push([px, fy]);
+        checkPts = sampleLinePts(px, py, px, fy, true);
         if (hasConflict(checkPts)) continue;
         wires.push({ line: [px, py, px, fy] });
         flags.push({ type: 'Power', net: netName, x: px, y: fy, rotation: 0 });
       } else if (side === 'left' || side === 'right') {
-        const sx = side === 'left' ? px - reach : px + reach;
-        const fy = py + 10;
-        checkPts.push([sx, py], [sx, fy]);
+        // Pure horizontal stub avoids invading adjacent 10-unit pitch pins at py +/- 10
+        const sx = side === 'left' ? px - (reach + 10) : px + (reach + 10);
+        checkPts = sampleLinePts(px, py, sx, py, true);
         if (hasConflict(checkPts)) continue;
-        wires.push({ line: [px, py, sx, py] });
-        wires.push({ line: [sx, py, sx, fy] });
-        flags.push({ type: 'Power', net: netName, x: sx, y: fy, rotation: 0 });
+        wires.push({ line: [px, py, sx, py], net: netName });
+        flags.push({ type: 'Power', net: netName, x: sx, y: py, rotation: 0 });
       } else {
         const sy = py - 15 - slot * 10;
         const sx = px + reach;
         const fy = sy + 10;
-        checkPts.push([px, sy], [sx, sy], [sx, fy]);
+        checkPts = [
+          ...sampleLinePts(px, py, px, sy, true),
+          ...sampleLinePts(px, sy, sx, sy, false),
+          ...sampleLinePts(sx, sy, sx, fy, false),
+        ];
         if (hasConflict(checkPts)) continue;
-        wires.push({ line: [px, py, px, sy] });
-        wires.push({ line: [px, sy, sx, sy] });
-        wires.push({ line: [sx, sy, sx, fy] });
+        wires.push({ line: [px, py, px, sy], net: netName });
+        wires.push({ line: [px, sy, sx, sy], net: netName });
+        wires.push({ line: [sx, sy, sx, fy], net: netName });
         flags.push({ type: 'Power', net: netName, x: sx, y: fy, rotation: 0 });
       }
     }
@@ -661,26 +704,46 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
       byBlock.get(pAbs.blockId).push(pAbs);
     }
 
-    for (const [, blockPins] of byBlock) {
+    for (const [ , blockPins] of byBlock) {
       const manhattan =
         blockPins.length === 2
           ? Math.abs(blockPins[0].x - blockPins[1].x) + Math.abs(blockPins[0].y - blockPins[1].y)
           : Infinity;
       const useDirect =
         net.wireStyle === 'direct' ||
-        (net.wireStyle !== 'stub30' && blockPins.length === 2 && net.pins.length === 2 && manhattan <= 140);
+        (net.wireStyle !== 'stub30' && blockPins.length === 2 && net.pins.length === 2 && manhattan <= 100);
 
       if (useDirect && blockPins.length === 2) {
         const label = net.name.startsWith('$1N') || net.name.startsWith('AUTO_NET_') ? undefined : net.name;
-        ops.addWires.push(...synthesizeDirectTwoPinNet(blockPins[0], blockPins[1], label));
-      } else {
-        for (const pAbs of blockPins) {
-          const tip = stepOutward(pAbs.x, pAbs.y, pAbs.side, 30);
-          ops.addWires.push({
-            line: [pAbs.x, pAbs.y, tip.x, tip.y],
-            net: net.name,
-          });
+        const directSegs = synthesizeDirectTwoPinNet(blockPins[0], blockPins[1], label);
+        const segPts = directSegs.flatMap((s) => [[s.line[0], s.line[1]], [s.line[2], s.line[3]]]);
+        const collides = segPts.some(([x, y]) => {
+          const owner = occupiedNetByPt.get(`${x},${y}`);
+          return owner !== undefined && owner !== net.name && !owner.startsWith(`__PIN_${blockPins[0].designator}#`) && !owner.startsWith(`__PIN_${blockPins[1].designator}#`);
+        });
+        if (!collides) {
+          for (const [x, y] of segPts) occupiedNetByPt.set(`${x},${y}`, net.name);
+          ops.addWires.push(...directSegs);
+          continue;
         }
+      }
+      for (const pAbs of blockPins) {
+        let len = 20;
+        let tip = stepOutward(pAbs.x, pAbs.y, pAbs.side, len);
+        for (const cand of [20, 30, 10, 40]) {
+          const t = stepOutward(pAbs.x, pAbs.y, pAbs.side, cand);
+          const owner = occupiedNetByPt.get(`${t.x},${t.y}`);
+          if (owner === undefined || owner === net.name) {
+            len = cand;
+            tip = t;
+            break;
+          }
+        }
+        occupiedNetByPt.set(`${tip.x},${tip.y}`, net.name);
+        ops.addWires.push({
+          line: [pAbs.x, pAbs.y, tip.x, tip.y],
+          net: net.name,
+        });
       }
     }
   }
@@ -735,6 +798,7 @@ export function compileIrPlan(canonicalIr, liveSnapshot, lockData = null, option
     identity: { projectId: projId, schematicName: schName, pageName },
     unchangedBlocks,
     dirtyBlocks: dirtyBlocks.map((b) => b.id),
+    dirtyPartDesignators: canonicalIr.components.filter((c) => dirtyBlockMap.has(c.blockId)).map((c) => c.designator),
     targetDigests,
     existingDesToPrimId,
     placementWarnings,
@@ -828,15 +892,94 @@ function main() {
     return;
   }
 
-  const applyRes = runCli(
+  const partsRes = runCli(
     cliPath,
     ['invoke', '--session', pickedSession.sessionId, '--code-file', '-'],
-    APPLY_EXECUTOR_JS,
+    APPLY_PARTS_JS,
     { plan },
   );
-  if (!applyRes.ok || !applyRes.value) {
-    throw new Error(`CLI apply execution failed: ${JSON.stringify(applyRes)}`);
+  if (!partsRes.ok || !partsRes.value) {
+    throw new Error(`CLI parts apply failed: ${JSON.stringify(partsRes)}`);
   }
+
+  // Re-synthesize dirty-block wires using LIVE pin coordinates returned from JLCEDA
+  let finalWires = plan.ops.addWires;
+  let finalFlags = plan.ops.addNetFlags;
+  const liveGeoms = partsRes.value.livePinGeoms || {};
+  if (Object.keys(liveGeoms).length > 0) {
+    const liveSnapWithUpdatedPins = {
+      ...liveSnapshot,
+      components: (canonicalIr.components || []).map((c) => {
+        const ex = (liveSnapshot?.components || []).find((lc) => lc.designator === c.designator);
+        return {
+          componentType: 'part',
+          designator: c.designator,
+          primitiveId: partsRes.value.desToPrimId[c.designator] || ex?.primitiveId || c.designator,
+          x: c.pos?.x ?? ex?.x ?? 0,
+          y: c.pos?.y ?? ex?.y ?? 0,
+          rotation: c.geometry?.solvedRotation ?? ex?.rotation ?? 0,
+          mirror: c.geometry?.solvedMirror ?? Boolean(ex?.mirror),
+          otherProperty: ex?.otherProperty || {},
+        };
+      }),
+      pinGeoms: { ...(liveSnapshot?.pinGeoms || {}) },
+    };
+    for (const [des, geoms] of Object.entries(liveGeoms)) {
+      const pid = partsRes.value.desToPrimId[des];
+      if (pid) liveSnapWithUpdatedPins.pinGeoms[pid] = geoms;
+    }
+    const irNoOfflineGeom = structuredClone(canonicalIr);
+    for (const c of irNoOfflineGeom.components) {
+      if (liveGeoms[c.designator]) {
+        c.geometry = {
+          ...(c.geometry || {}),
+          placedPins: liveGeoms[c.designator].map((gp) => ({
+            pinNumber: String(gp.pinNumber),
+            pinName: gp.pinName,
+            dx: gp.x - (c.pos?.x ?? 0),
+            dy: gp.y - (c.pos?.y ?? 0),
+            side: gp.side || 'right',
+          })),
+        };
+      }
+    }
+    const wirePlan = compileIrPlan(irNoOfflineGeom, liveSnapWithUpdatedPins, null, {
+      forceIr: true,
+      rebuildAll: true,
+      blocks: plan.dirtyBlocks.join(','),
+    });
+    finalWires = wirePlan.ops.addWires;
+    finalFlags = wirePlan.ops.addNetFlags;
+  }
+
+  const wiresRes = runCli(
+    cliPath,
+    ['invoke', '--session', pickedSession.sessionId, '--code-file', '-'],
+    APPLY_WIRES_JS,
+    {
+      identity: plan.identity,
+      desToPrimId: partsRes.value.desToPrimId,
+      addWires: finalWires,
+      addNetFlags: finalFlags,
+      setNoConnects: plan.ops.setNoConnects,
+    },
+  );
+  if (!wiresRes.ok || !wiresRes.value) {
+    throw new Error(`CLI wires apply failed: ${JSON.stringify(wiresRes)}`);
+  }
+
+  const mergedExecution = {
+    removedWires: partsRes.value.removedWires,
+    removedNetFlags: partsRes.value.removedNetFlags,
+    removedParts: partsRes.value.removedParts,
+    addedParts: partsRes.value.addedParts,
+    replacedParts: partsRes.value.replacedParts,
+    updatedParts: partsRes.value.updatedParts,
+    addedWires: wiresRes.value.addedWires,
+    addedNetFlags: wiresRes.value.addedNetFlags,
+    setNoConnects: wiresRes.value.setNoConnects,
+    errors: [...partsRes.value.errors, ...wiresRes.value.errors],
+  };
 
   // Post-apply snapshot -> update SSOT lock + run E01-E11 electrical quality gate
   const postSnapRes = runCli(
@@ -874,12 +1017,12 @@ function main() {
   console.log(
     JSON.stringify(
       {
-        ok: applyRes.value.errors.length === 0,
+        ok: mergedExecution.errors.length === 0,
         mode: 'apply',
         canvasMutated: true,
         dirtyBlocks: plan.dirtyBlocks,
         unchangedBlocks: plan.unchangedBlocks,
-        execution: applyRes.value,
+        execution: mergedExecution,
         ...(opts.lock ? { lockUpdated: opts.lock } : {}),
         ...(postAudit ? { postAudit } : {}),
       },
@@ -887,7 +1030,7 @@ function main() {
       2,
     ),
   );
-  if (applyRes.value.errors.length > 0) process.exitCode = 1;
+  if (mergedExecution.errors.length > 0) process.exitCode = 1;
 }
 
 const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));

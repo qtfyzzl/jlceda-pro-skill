@@ -396,6 +396,13 @@ function auditSnapshot(data, gateOpts = {}) {
 
   const { proj, pageInfo, netlist, components, wires, rects, polys, texts, pinGeoms } = data;
   const irDoc = gateOpts.ir || null;
+  const irUnconnected = new Set(
+    (irDoc?.unconnectedPins || []).map((up) => {
+      const [des, pinTok] = String(up).split('.');
+      const num = pinTok?.includes('#') ? pinTok.split('#')[1] : null;
+      return num ? `${des}#${num}` : up;
+    }),
+  );
   const powerSpecs = { ...(irDoc?.meta?.powerSpecs || {}), ...(gateOpts.powerSpecs || {}) };
   if (!Number.isFinite(Number(powerSpecs.vbatMaxV))) {
     const allText = `${proj?.friendlyName || ''} ${components.map((c) => `${c.name || ''} ${c.otherProperty?.Description || ''}`).join(' ')}`.toUpperCase();
@@ -508,6 +515,7 @@ function auditSnapshot(data, gateOpts = {}) {
         rawNet: nlPin.net || '',
         resolvedNet,
         isNamed,
+        noConnect: Boolean(g.noConnect),
         hasWireTouch: wireVertSet.has(k),
         clusterRoot: r,
       };
@@ -544,6 +552,7 @@ function auditSnapshot(data, gateOpts = {}) {
     const isSwitch = /^SW\d+/i.test(part.designator);
     buildSiblingSet(part);
     for (const pin of part.pins) {
+      if (pin.noConnect || irUnconnected.has(`${part.designator}#${pin.pinNumber}`)) continue;
       const cMeta = clusterNets.get(pin.clusterRoot);
       const pinCountInCluster = cMeta ? cMeta.pins.length : 1;
       const flagCountInCluster = cMeta ? cMeta.flags.size + cMeta.ports.size : 0;

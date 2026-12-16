@@ -159,6 +159,18 @@ const pageName = (pageInfo && pageInfo.name) || (schs[0] && schs[0].page && schs
 const pinGeoms = {};
 for (const c of components) {
   if (c.componentType !== 'part') continue;
+  if (!c.footprint?.uuid && !c.footprint?.name && !c.otherProperty?.Footprint && proj && schName && pageName) {
+    const det = await safeCall(eda.sch_SourcePrimitiveComponent, 'get', {
+      projectId: proj.uuid,
+      schematicName: schName,
+      pageName,
+      primitiveId: c.primitiveId,
+    });
+    const srcFp = det?.value?.properties?.Footprint || det?.value?.properties?.FootprintName;
+    if (srcFp) {
+      c.footprint = { ...(c.footprint || {}), uuid: srcFp };
+    }
+  }
   let geomArr = null;
   if (proj && schName && pageName) {
     const g = await safeCall(eda.sch_SourcePin, 'getGeometry', {
