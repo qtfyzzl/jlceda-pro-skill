@@ -4,6 +4,28 @@
 
 ---
 
+## 仓库关系与权威源（维护者必读）
+
+> **唯一权威源 = 本仓库的 `main` 分支（`https://github.com/qtfyzzl/jlceda-pro-skill`）。**
+> 其余任何本地拷贝都是派生副本，改动一律先落到本仓库、再同步出去，禁止反向回写。
+
+| 角色 | 说明 |
+| :--- | :--- |
+| **GitHub 主仓库（本仓库）** | 唯一权威源。本地开发目录即本仓库根目录，改完 `git commit` + `git push`（走代理）。 |
+| **本地生效 Skill 目录** | `~/.gemini/config/skills/jlceda-pro`（Antigravity）/ `~/.claude/skills/jlceda-pro`（Claude Code）等。改完主仓库后 **同步复制** 过去才全局生效，**不是** git 仓库、**不是**权威源。 |
+| **工作区/项目级副本** | `<workspace>/.agents/skills/jlceda-pro`。供特定宿主（如 WorkBuddy）在项目内加载，属独立拷贝，**不要**直接改——改了不会被主仓库追踪，还得搬回。 |
+
+### 标准维护流程
+
+1. **改动**：只在本仓库根目录编辑文件。
+2. **自检**：`npm test`（须 `32 passed, 0 failed`）。
+3. **隐私红线**：写入内容**禁止**包含个人用户名、本地绝对路径（`C:\Users\...`）或 `file:///` 链接。
+4. **提交推送**：`git add <files> && git commit`，然后走代理 `git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 push origin main`（仅在用户明确要求时 push，不自动推）。
+5. **同步到本地生效目录**：`cp` 变更文件到 `~/.gemini/config/skills/jlceda-pro/`（或对应宿主目录），并 `diff -q` 校验一致。
+6. **发版**：打 `v*` tag 并 `git push origin <tag>`，触发 `.github/workflows/release.yml` 自动打包 Release ZIP。
+
+---
+
 ## 系统架构（Skill 工程大脑 + 双通道执行层）
 
 采用 **官方 CLI 直连为主 + 内置 WS Bridge 的 MCP 兼容通道为辅** 的双通道架构（区别于外置独立 HTTP Bridge 方案，MCP 通道将 WebSocket Bridge 内置在 `jlc-eda-mcp` 进程内，少一跳转发、免多开后台服务）：
