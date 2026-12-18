@@ -19,7 +19,7 @@
 
 1. **改动**：只在本仓库根目录编辑文件。
 2. **自检**：`npm test`（须 `32 passed, 0 failed`）。
-3. **隐私红线**：写入内容**禁止**包含个人用户名、本地绝对路径（`C:\Users\...`）或 `file:///` 链接。
+3. **隐私红线**：写入内容**禁止**包含个人用户名、本地绝对路径或本地文件链接（`file:` 协议）。
 4. **提交推送**：`git add <files> && git commit`，然后走代理 `git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 push origin main`（仅在用户明确要求时 push，不自动推）。
 5. **同步到本地生效目录**：`cp` 变更文件到 `~/.gemini/config/skills/jlceda-pro/`（或对应宿主目录），并 `diff -q` 校验一致。
 6. **发版**：打 `v*` tag 并 `git push origin <tag>`，触发 `.github/workflows/release.yml` 自动打包 Release ZIP。
